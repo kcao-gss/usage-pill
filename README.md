@@ -59,7 +59,9 @@ what was left of the cap when the day began, spread evenly over the days left in
 today included. So a quiet day raises every later day's share, and an expensive day lowers
 them. The week's share works the same way. Days and weeks follow your local time, so the
 month's first and last days are partial: in US Central time, October runs from 7 PM on
-September 30 to 7 PM on October 31.
+September 30 to 7 PM on October 31. A week cut down to fewer than 4 days by the start or end
+of the month joins the week next to it, so the first week of November runs from 7 PM on
+October 31 to Sunday November 8.
 
 - The today and week rings read, for example, `126` when you are 26% over the share. They
   turn amber at the threshold and red above 100. The month ring turns amber at the threshold

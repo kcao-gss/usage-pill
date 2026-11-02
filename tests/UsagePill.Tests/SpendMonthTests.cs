@@ -127,11 +127,25 @@ public class SpendMonthTests
 
     [Theory]
     [InlineData(14, 12, 18)] // Wed Oct 14: Mon Oct 12 to Sun Oct 18
-    [InlineData(0, 0, 4)]    // Wed Sep 30 evening: the week is clipped to the month start
-    [InlineData(31, 26, 31)] // Sat Oct 31: the week is clipped to the month end
+    [InlineData(0, 0, 4)]    // Wed Sep 30 evening: 5 days, enough to stand alone
+    [InlineData(31, 26, 31)] // Sat Oct 31: 6 days, enough to stand alone
     public void WeeksRunMondayToSundayClippedToTheMonth(int index, int first, int last)
     {
         var month = SpendMonth.Containing(Cdt(10, 28, 14, 8), Central);
+
+        Assert.Equal((first, last), month.WeekOf(index));
+    }
+
+    [Theory]
+    [InlineData(0, 0, 8)]   // Sat Oct 31 evening: only 2 days (Oct 31, Nov 1) before Monday, so the week runs on to Sun Nov 8
+    [InlineData(1, 0, 8)]   // Sun Nov 1
+    [InlineData(8, 0, 8)]   // Sun Nov 8
+    [InlineData(9, 9, 15)]  // Mon Nov 9: an ordinary week
+    [InlineData(23, 23, 30)] // Mon Nov 23: the 1-day week of Nov 30 joins it
+    [InlineData(30, 23, 30)] // Mon Nov 30, until 6 PM
+    public void AWeekOfFewerThanFourDaysAtEitherEndOfTheMonthJoinsItsNeighbour(int index, int first, int last)
+    {
+        var month = SpendMonth.Containing(new DateTimeOffset(2026, 11, 3, 14, 0, 0, TimeSpan.FromHours(-6)), Central);
 
         Assert.Equal((first, last), month.WeekOf(index));
     }

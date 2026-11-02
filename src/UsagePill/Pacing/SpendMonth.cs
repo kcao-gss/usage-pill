@@ -58,16 +58,50 @@ public sealed class SpendMonth
         throw new ArgumentOutOfRangeException(nameof(at), at, "The instant lies outside this month.");
     }
 
-    /// <summary>The first and last index of the days that share a Monday-to-Sunday week with day <paramref name="index"/>.</summary>
+    /// <summary>
+    /// A week at either end of the month with fewer days than this joins the week next to it
+    /// instead of standing alone: with 2 days left of a week, a week's share of the cap would be
+    /// 2 days' worth, and its spend the whole month's so far.
+    /// </summary>
+    public const int MinWeekDays = 4;
+
+    /// <summary>
+    /// The first and last index of the week containing day <paramref name="index"/>. Weeks run
+    /// Monday to Sunday and are clipped to the month, except that a clipped week of fewer than
+    /// <see cref="MinWeekDays"/> days at the start or end of the month is merged into its
+    /// neighbour.
+    /// </summary>
     public (int First, int Last) WeekOf(int index)
     {
-        var monday = Monday(Days[index].Date);
-        var first = index;
-        while (first > 0 && Monday(Days[first - 1].Date) == monday) first--;
-        var last = index;
-        while (last < Days.Count - 1 && Monday(Days[last + 1].Date) == monday) last++;
-        return (first, last);
+        var weeks = Weeks();
+        return weeks.First(week => index >= week.First && index <= week.Last);
     }
+
+    private List<(int First, int Last)> Weeks()
+    {
+        var weeks = new List<(int First, int Last)>();
+        for (var i = 0; i < Days.Count; i++)
+        {
+            if (i > 0 && Monday(Days[i].Date) == Monday(Days[i - 1].Date)) weeks[^1] = (weeks[^1].First, i);
+            else weeks.Add((i, i));
+        }
+
+        if (weeks.Count > 1 && Length(weeks[0]) < MinWeekDays)
+        {
+            weeks[1] = (0, weeks[1].Last);
+            weeks.RemoveAt(0);
+        }
+
+        if (weeks.Count > 1 && Length(weeks[^1]) < MinWeekDays)
+        {
+            weeks[^2] = (weeks[^2].First, weeks[^1].Last);
+            weeks.RemoveAt(weeks.Count - 1);
+        }
+
+        return weeks;
+    }
+
+    private static int Length((int First, int Last) week) => week.Last - week.First + 1;
 
     private static DateOnly Monday(DateOnly date) => date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
 

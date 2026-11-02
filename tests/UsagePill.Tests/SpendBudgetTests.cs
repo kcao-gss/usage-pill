@@ -92,6 +92,17 @@ public class SpendBudgetTests
     }
 
     [Fact]
+    public void TheFirstWeekOfAMonthThatStartsOnASaturdayEveningRunsToTheNextSunday()
+    {
+        // Nov 2026 starts Sat Oct 31, 7 PM CDT. Its 2-day stub (Oct 31, Nov 1) joins Nov 2-8,
+        // so on Sunday Nov 1 the week's share is 9 days of the cap, not 2.
+        var budget = Budget(1000m, (Cdt(10, 31, 20), 0m), (Cdt(10, 31, 23), 24.10m));
+
+        Assert.Equal(24.10m, budget.Week.Spent);
+        Assert.Equal(1000m / 31 * 9, budget.Week.Share);
+    }
+
+    [Fact]
     public void BarsMarkTodayTheFutureUnseenDaysAndOverspend()
     {
         var budget = Budget(1000m, (Cdt(10, 11, 22), 380m), (Cdt(10, 13, 22), 430m), (Cdt(10, 14, 14), 470m));

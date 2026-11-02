@@ -46,7 +46,11 @@ All times convert with the machine's local time zone (`TimeZoneInfo.Local`), whi
   `[max(local midnight, month start), min(next local midnight, month end))`. So the month's
   first day can be a few hours long (Sep 30 19:00-24:00 for CDT), and so can its last day
   (Oct 31 00:00-19:00). Each counts as a day.
-- **Week**: Monday 00:00 local to the next Monday, clipped to the month the same way.
+- **Week**: Monday 00:00 local to the next Monday, clipped to the month the same way. A week
+  that the clipping leaves with fewer than 4 days, at the start or the end of the month, is
+  merged into the week next to it, so no week's share is a day or two's worth of the cap (a
+  2-day week would put the whole month's spend so far in "this week" with 2 days' budget).
+  Nov 2026 in CST: Oct 31-Nov 1 joins Nov 2-8, and Nov 30 joins Nov 23-29.
 - **Days left** at instant `t`: the number of days (as defined above) from the day containing
   `t` to the month's last day, both included. Oct 28 14:08 CDT gives 4: Oct 28, 29, 30 and 31.
 
