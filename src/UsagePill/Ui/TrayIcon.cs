@@ -124,7 +124,7 @@ public sealed class TrayIcon : IDisposable
         // The headline ring: the pill's first ring, so the session window, or today's share of a
         // spend-only account's budget.
         var spendOnly = state.Snapshot?.IsSpendOnly == true;
-        var reading = LimitDisplay.Reading(state.Snapshot, budget, spendOnly ? RingId.SpendToday : RingId.Session);
+        var reading = LimitDisplay.Headline(state.Snapshot, budget);
         var text = reading?.Text ?? "-";
         var wpfColor = reading?.ColorFor(settings.WarnThresholdPercent, PillTheme.ParseRingColor(settings.RingColor)) ?? RingGeometry.Grey;
 

@@ -42,6 +42,8 @@ public partial class App : Application
     private HttpClient _http = null!;
     private HttpClient _webhookHttp = null!;
     private WebhookNotifier _webhook = null!;
+    private WebhookSettingsService _webhookSettings = null!;
+    private SpendBudget? _budget;
     private IUsageProvider _provider = null!;
     private SpendTracker _spend = null!;
     private DispatcherTimer _intervalDebounceTimer = null!;
@@ -96,12 +98,15 @@ public partial class App : Application
 
         _http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
         _webhookHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        var webhookState = new WebhookStateStore(WebhookStateStore.DefaultPath());
         _webhook = new WebhookNotifier(
             WebhookConfig.Load(WebhookConfig.DefaultPath(), Environment.GetEnvironmentVariable),
-            new WebhookStateStore(WebhookStateStore.DefaultPath()),
+            webhookState,
             new WebhookClient(_webhookHttp),
             TimeProvider.System,
             TimeZoneInfo.Local);
+        _webhookSettings = new WebhookSettingsService(
+            WebhookConfig.DefaultPath(), webhookState, _webhook, Environment.GetEnvironmentVariable);
         _provider = new ClaudeUsageProvider(ClaudeCredentialResolver.Default(), _http, TimeProvider.System);
 
         _intervalDebounceTimer = new DispatcherTimer { Interval = IntervalDebounce };
@@ -147,15 +152,8 @@ public partial class App : Application
 
         // Fire-and-forget: Observe posts on a background task, so a slow or dead endpoint never
         // holds up the UI.
-        _ = _webhook.Observe(HeadlinePercent(state, budget));
-    }
-
-    /// <summary>The number the tray icon shows (session %, or today's share for a spend-only account).</summary>
-    private static int? HeadlinePercent(UsageState state, SpendBudget? budget)
-    {
-        var ring = state.Snapshot?.IsSpendOnly == true ? RingId.SpendToday : RingId.Session;
-        var reading = LimitDisplay.Reading(state.Snapshot, budget, ring);
-        return reading is { } r && int.TryParse(r.Text, out var percent) ? percent : null;
+        _budget = budget;
+        _ = _webhook.Observe(LimitDisplay.HeadlinePercent(state.Snapshot, budget));
     }
 
     private async Task SendWebhookTestAsync()
@@ -166,8 +164,8 @@ public partial class App : Application
             return;
         }
 
-        var result = await _webhook.SendTestAsync(HeadlinePercent(_poller.State, null));
-        if (result.Ok) _tray.ShowInfo("Usage Pill webhook", "Test sent.");
+        var result = await _webhook.SendTestAsync(LimitDisplay.HeadlinePercent(_poller.State.Snapshot, _budget));
+        if (result.Ok) _tray.ShowInfo("Usage Pill webhook", "Test sent: HTTP " + result.Status + ".");
         else _tray.ShowError("Usage Pill webhook", "webhook post failed: " + result.Error);
     }
 
@@ -201,7 +199,7 @@ public partial class App : Application
             return;
         }
 
-        var window = new SettingsWindow(_settings);
+        var window = new SettingsWindow(_settings, _webhookSettings, () => LimitDisplay.HeadlinePercent(_poller.State.Snapshot, _budget));
         window.SettingsChanged += (_, updated) =>
         {
             var startupChanged = updated.StartWithWindows != _settings.StartWithWindows;

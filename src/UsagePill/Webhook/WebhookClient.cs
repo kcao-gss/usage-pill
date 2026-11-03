@@ -20,7 +20,8 @@ public sealed record WebhookPayload(
     public static string Stamp(DateTimeOffset at) => at.ToString("yyyy-MM-dd'T'HH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture);
 }
 
-public sealed record WebhookResult(bool Ok, string? Error);
+/// <summary><see cref="Status"/> is the last HTTP status received (null when no response ever came); <see cref="Error"/> is that status or an exception type name.</summary>
+public sealed record WebhookResult(bool Ok, int? Status, string? Error);
 
 /// <summary>
 /// Posts payloads with a bearer key. A network error or 5xx is retried with backoff; any other
@@ -47,6 +48,7 @@ public sealed class WebhookClient
     {
         var body = JsonSerializer.Serialize(payload);
         string error = "unknown";
+        int? status = null;
 
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
@@ -59,14 +61,16 @@ public sealed class WebhookClient
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.Key);
 
                 using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
-                if (response.IsSuccessStatusCode) return new WebhookResult(true, null);
+                status = (int)response.StatusCode;
+                if (response.IsSuccessStatusCode) return new WebhookResult(true, status, null);
 
                 error = ((int)response.StatusCode).ToString();
-                if ((int)response.StatusCode < 500) break;
+                if (status < 500) break;
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException && !ct.IsCancellationRequested)
             {
                 error = e.GetType().Name;
+                status = null;
             }
 
             if (attempt < MaxAttempts)
@@ -76,6 +80,6 @@ public sealed class WebhookClient
         }
 
         _log("webhook post failed: " + error);
-        return new WebhookResult(false, error);
+        return new WebhookResult(false, status, error);
     }
 }

@@ -49,6 +49,17 @@ public static class LimitDisplay
     public static string NameFor(LimitKind kind, string label, string? scopeLabel) =>
         kind == LimitKind.WeeklyScoped && scopeLabel is { } scope ? $"Weekly, {scope}" : label;
 
+    /// <summary>
+    /// The number the tray icon shows, and the one webhook thresholds and the status CLI use: the
+    /// session ring, or Today's share of the budget for a spend-only account.
+    /// </summary>
+    public static RingReading? Headline(UsageSnapshot? snapshot, SpendBudget? budget) =>
+        Reading(snapshot, budget, snapshot?.IsSpendOnly == true ? RingId.SpendToday : RingId.Session);
+
+    /// <summary>The whole number <see cref="Headline"/> displays, or null when it shows no data.</summary>
+    public static int? HeadlinePercent(UsageSnapshot? snapshot, SpendBudget? budget) =>
+        Headline(snapshot, budget) is { } reading && int.TryParse(reading.Text, out var percent) ? percent : null;
+
     /// <summary>What <paramref name="ring"/> shows, or null when there is no data for it.</summary>
     public static RingReading? Reading(UsageSnapshot? snapshot, SpendBudget? budget, RingId ring)
     {

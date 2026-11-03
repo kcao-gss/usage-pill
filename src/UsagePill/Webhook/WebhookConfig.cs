@@ -1,12 +1,54 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using UsagePill.Settings;
 
 namespace UsagePill.Webhook;
 
 /// <summary>
+/// The webhook.json schema. Every field is optional, so a file written before a field existed
+/// still loads: no <c>enabled</c> means on, no <c>thresholds</c> means the defaults.
+/// </summary>
+public sealed record WebhookFile(string? Url, string? Key, int[]? Thresholds, bool? Enabled);
+
+/// <summary>Reads and writes webhook.json. The key lives only here, in plain text, like any other local config secret.</summary>
+public sealed class WebhookConfigStore
+{
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private readonly string _path;
+
+    public WebhookConfigStore(string path) => _path = path;
+
+    public static string DefaultPath() => DataDir.FilePath("webhook.json");
+
+    /// <summary>A missing or damaged file is just "not set".</summary>
+    public WebhookFile Load()
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<WebhookFile>(File.ReadAllText(_path), Options) ?? Blank;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        {
+            return Blank;
+        }
+    }
+
+    public void Save(WebhookFile file) => AtomicFile.WriteAllText(_path, JsonSerializer.Serialize(file, Options));
+
+    private static WebhookFile Blank => new(null, null, null, null);
+}
+
+/// <summary>
 /// Where to push, and at which usage percentages. Null from <see cref="Load"/> means the
-/// feature is off: no URL or no key. Neither value is ever logged or echoed.
+/// feature is off: disabled, or no URL or key. Neither value is ever logged or echoed.
 /// </summary>
 public sealed record WebhookConfig(Uri Url, string Key, IReadOnlyList<int> Thresholds)
 {
@@ -16,23 +58,28 @@ public sealed record WebhookConfig(Uri Url, string Key, IReadOnlyList<int> Thres
     public const string KeyVar = "USAGE_PILL_WEBHOOK_KEY";
     public const string ThresholdsVar = "USAGE_PILL_WEBHOOK_THRESHOLDS";
 
-    public static string DefaultPath() => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "usage-pill",
-        "webhook.json");
+    public static string DefaultPath() => WebhookConfigStore.DefaultPath();
 
-    /// <summary>Env vars win over the file, field by field. A missing or damaged file is just "not set".</summary>
+    /// <summary>Env vars win over the file, field by field. <c>"enabled": false</c> in the file turns the feature off whatever the env says.</summary>
     public static WebhookConfig? Load(string path, Func<string, string?> env)
     {
-        var file = ReadFile(path);
+        var file = new WebhookConfigStore(path).Load();
+        if (file.Enabled == false) return null;
 
-        var url = Pick(env(UrlVar), file?.Url);
-        var key = Pick(env(KeyVar), file?.Key);
+        var url = Pick(env(UrlVar), file.Url);
+        var key = Pick(env(KeyVar), file.Key);
         if (url is null || key is null) return null;
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) return null;
+        if (!IsWebUrl(url, out var uri)) return null;
 
-        var thresholds = ParseThresholds(env(ThresholdsVar)) ?? Normalize(file?.Thresholds) ?? DefaultThresholds;
+        var thresholds = ParseLenient(env(ThresholdsVar)) ?? Normalize(file.Thresholds) ?? DefaultThresholds;
         return new WebhookConfig(uri, key, thresholds);
+    }
+
+    public static bool IsWebUrl(string text, out Uri uri)
+    {
+        var ok = Uri.TryCreate(text, UriKind.Absolute, out var parsed) && parsed.Scheme is "http" or "https";
+        uri = ok ? parsed! : null!;
+        return ok;
     }
 
     private static string? Pick(string? fromEnv, string? fromFile) =>
@@ -40,40 +87,39 @@ public sealed record WebhookConfig(Uri Url, string Key, IReadOnlyList<int> Thres
         : !string.IsNullOrWhiteSpace(fromFile) ? fromFile.Trim()
         : null;
 
-    /// <summary>"80,100" to [80, 100]. Null when nothing valid is left, so the caller falls back.</summary>
-    private static IReadOnlyList<int>? ParseThresholds(string? text)
+    /// <summary>"80,100" to [80, 100], skipping anything that is not a number. Null when nothing valid is left.</summary>
+    private static IReadOnlyList<int>? ParseLenient(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
         var values = new List<int>();
-        foreach (var part in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var part in Split(text))
         {
             if (int.TryParse(part, out var n)) values.Add(n);
         }
         return Normalize(values);
     }
 
+    /// <summary>For the settings page: every entry must be a number in range, or the whole text is rejected (null).</summary>
+    public static IReadOnlyList<int>? ParseStrict(string text)
+    {
+        var values = new List<int>();
+        foreach (var part in Split(text))
+        {
+            if (!int.TryParse(part, out var n) || n is < 1 or > MaxThreshold) return null;
+            values.Add(n);
+        }
+        return Normalize(values);
+    }
+
+    public const int MaxThreshold = 1000;
+
+    private static string[] Split(string text) =>
+        text.Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
     /// <summary>Drops values outside 1..1000 (a pace ring can pass 100), sorts, de-duplicates.</summary>
     private static IReadOnlyList<int>? Normalize(IEnumerable<int>? values)
     {
-        var clean = values?.Where(v => v is >= 1 and <= 1000).Distinct().Order().ToArray();
+        var clean = values?.Where(v => v is >= 1 and <= MaxThreshold).Distinct().Order().ToArray();
         return clean is { Length: > 0 } ? clean : null;
     }
-
-    private static FileShape? ReadFile(string path)
-    {
-        try
-        {
-            return JsonSerializer.Deserialize<FileShape>(File.ReadAllText(path), new JsonSerializerOptions
-            {
-                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-                PropertyNameCaseInsensitive = true,
-            });
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
-        {
-            return null;
-        }
-    }
-
-    private sealed record FileShape(string? Url, string? Key, int[]? Thresholds);
 }

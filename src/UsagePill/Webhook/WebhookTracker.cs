@@ -5,13 +5,20 @@ using UsagePill.Settings;
 
 namespace UsagePill.Webhook;
 
-/// <summary>Which thresholds have fired, and on which local day.</summary>
-public sealed record WebhookState(string Day, IReadOnlyList<int> Fired)
+/// <summary>The outcome of the most recent post, real or test. <see cref="Error"/> is a status or exception type, never a message.</summary>
+public sealed record WebhookLastSent(string At, int Threshold, bool Ok, int? Status, string? Error, bool Test);
+
+/// <summary>Which thresholds have fired, and on which local day, plus the last post's outcome.</summary>
+public sealed record WebhookState(string Day, IReadOnlyList<int> Fired, WebhookLastSent? LastSent = null)
 {
     public static readonly WebhookState Empty = new("", Array.Empty<int>());
 }
 
-/// <summary>Persists <see cref="WebhookState"/> next to settings.json so a restart does not refire.</summary>
+/// <summary>
+/// Persists <see cref="WebhookState"/> next to settings.json so a restart does not refire. The
+/// tracker (UI thread) and the poster (background thread) both write it, so every change goes
+/// through <see cref="Update"/> under one lock.
+/// </summary>
 public sealed class WebhookStateStore
 {
     private static readonly JsonSerializerOptions Options = new()
@@ -22,15 +29,41 @@ public sealed class WebhookStateStore
     };
 
     private readonly string _path;
+    private readonly object _gate = new();
+    private WebhookState? _state;
 
     public WebhookStateStore(string path) => _path = path;
 
-    public static string DefaultPath() => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "usage-pill",
-        "webhook-state.json");
+    public static string DefaultPath() => DataDir.FilePath("webhook-state.json");
 
     public WebhookState Load()
+    {
+        lock (_gate) return _state ??= ReadDisk();
+    }
+
+    /// <summary>Applies <paramref name="change"/>; saves only if it returned a different state.</summary>
+    public WebhookState Update(Func<WebhookState, WebhookState> change)
+    {
+        lock (_gate)
+        {
+            var before = _state ??= ReadDisk();
+            var after = change(before);
+            if (ReferenceEquals(before, after)) return before;
+
+            _state = after;
+            try
+            {
+                AtomicFile.WriteAllText(_path, JsonSerializer.Serialize(after, Options));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Best effort: a locked file must not crash the app. Worst case is a refire after restart.
+            }
+            return after;
+        }
+    }
+
+    private WebhookState ReadDisk()
     {
         try
         {
@@ -43,16 +76,15 @@ public sealed class WebhookStateStore
         }
     }
 
-    public void Save(WebhookState state)
+    /// <summary>The local calendar day, as the state file records it.</summary>
+    public static string DayOf(DateTimeOffset now, TimeZoneInfo zone) =>
+        DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    /// <summary>The thresholds already fired on the local day of <paramref name="now"/>.</summary>
+    public IReadOnlyList<int> FiredOn(DateTimeOffset now, TimeZoneInfo zone)
     {
-        try
-        {
-            AtomicFile.WriteAllText(_path, JsonSerializer.Serialize(state, Options));
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            // Best effort: a locked file must not crash the app. Worst case is a refire after restart.
-        }
+        var state = Load();
+        return state.Day == DayOf(now, zone) ? state.Fired : Array.Empty<int>();
     }
 }
 
@@ -66,28 +98,27 @@ public sealed class WebhookTracker
     private readonly IReadOnlyList<int> _thresholds;
     private readonly WebhookStateStore _store;
     private readonly TimeZoneInfo _zone;
-    private WebhookState _state;
 
     public WebhookTracker(IReadOnlyList<int> thresholds, WebhookStateStore store, TimeZoneInfo zone)
     {
         _thresholds = thresholds;
         _store = store;
         _zone = zone;
-        _state = store.Load();
     }
 
     /// <summary>The thresholds <paramref name="percent"/> newly crosses at <paramref name="now"/>, ascending. Persists before returning.</summary>
     public IReadOnlyList<int> Crossed(int percent, DateTimeOffset now)
     {
-        var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, _zone).DateTime)
-            .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var fired = _state.Day == day ? _state.Fired : Array.Empty<int>();
+        var day = WebhookStateStore.DayOf(now, _zone);
+        IReadOnlyList<int> crossed = Array.Empty<int>();
 
-        var crossed = _thresholds.Where(t => percent >= t && !fired.Contains(t)).Order().ToArray();
-        if (crossed.Length == 0 && _state.Day == day) return crossed;
-
-        _state = new WebhookState(day, fired.Concat(crossed).Order().ToArray());
-        _store.Save(_state);
+        _store.Update(state =>
+        {
+            var fired = state.Day == day ? state.Fired : Array.Empty<int>();
+            crossed = _thresholds.Where(t => percent >= t && !fired.Contains(t)).Order().ToArray();
+            if (crossed.Count == 0 && state.Day == day) return state;
+            return state with { Day = day, Fired = fired.Concat(crossed).Order().ToArray() };
+        });
         return crossed;
     }
 }

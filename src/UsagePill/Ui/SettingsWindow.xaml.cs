@@ -4,6 +4,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using UsagePill.Settings;
+using UsagePill.Webhook;
 
 namespace UsagePill.Ui;
 
@@ -12,11 +13,16 @@ public partial class SettingsWindow : Window
     private AppSettings _current;
     private bool _loading = true;
     private readonly List<(RadioButton Swatch, string Hex)> _swatches = new();
+    private readonly WebhookSettingsService _webhook;
+    private readonly Func<int?> _headlinePercent;
 
-    public SettingsWindow(AppSettings current)
+    public SettingsWindow(AppSettings current, WebhookSettingsService webhook, Func<int?> headlinePercent)
     {
         InitializeComponent();
         _current = current;
+        _webhook = webhook;
+        _headlinePercent = headlinePercent;
+        LoadWebhook();
 
         RingWeeklyAll.IsChecked = current.Rings.WeeklyAll;
         RingWeeklyPerModel.IsChecked = current.Rings.WeeklyPerModel;
@@ -136,6 +142,69 @@ public partial class SettingsWindow : Window
         OpacityLabel.Text = ((int)OpacitySlider.Value).ToString(CultureInfo.InvariantCulture) + "%";
         IntervalLabel.Text = ((int)Interval.Value).ToString(CultureInfo.InvariantCulture) + " min";
         ThresholdLabel.Text = ((int)Threshold.Value).ToString(CultureInfo.InvariantCulture) + "%";
+    }
+
+    private static readonly Brush Good = new SolidColorBrush(Color.FromRgb(0x3E, 0xCF, 0x8E));
+    private static readonly Brush Bad = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B));
+
+    private WebhookEdit ReadForm() => new(WebhookUrl.Text, WebhookKey.Password, WebhookThresholds.Text, WebhookEnabled.IsChecked == true);
+
+    /// <summary>Fills the webhook column from webhook.json. The key is never loaded into a control, only whether it exists.</summary>
+    private void LoadWebhook()
+    {
+        var view = _webhook.Read();
+        WebhookEnabled.IsChecked = view.Enabled;
+        WebhookUrl.Text = view.Url;
+        WebhookThresholds.Text = view.Thresholds;
+        WebhookKey.Clear();
+        KeyStatus.Text = view.KeySet ? "set" : "not set";
+        KeyStatus.Foreground = view.KeySet ? Good : Bad;
+
+        var overrides = new List<string>();
+        if (view.UrlFromEnv) overrides.Add("URL");
+        if (view.KeyFromEnv) overrides.Add("key");
+        if (view.ThresholdsFromEnv) overrides.Add("thresholds");
+        EnvNote.Text = "Environment variables override the file for: " + string.Join(", ", overrides) + ".";
+        EnvNote.Visibility = overrides.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        ActiveStatus.Text = view.Active ? "Active: posting on threshold crossings." : "Not active: " + (!view.Enabled ? "disabled." : "set a URL and a key.");
+        ActiveStatus.Foreground = view.Active ? Good : Brushes.Gainsboro;
+        LastSent.Text = "Last sent: " + (WebhookSettingsService.DescribeLast(view.Last) ?? "never");
+    }
+
+    private void ShowFormError(string? error)
+    {
+        WebhookError.Text = error;
+        WebhookError.Visibility = error is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OnWebhookSave(object sender, RoutedEventArgs e)
+    {
+        var error = _webhook.Save(ReadForm());
+        ShowFormError(error);
+        if (error is null) LoadWebhook();
+    }
+
+    private async void OnWebhookTest(object sender, RoutedEventArgs e)
+    {
+        ShowFormError(WebhookSettingsService.Validate(ReadForm()));
+        if (WebhookError.Visibility == Visibility.Visible) return;
+
+        WebhookTest.IsEnabled = false;
+        TestStatus.Visibility = Visibility.Visible;
+        TestStatus.Foreground = Brushes.Gainsboro;
+        TestStatus.Text = "Test: sending...";
+        try
+        {
+            var result = await _webhook.TestAsync(ReadForm(), _headlinePercent());
+            TestStatus.Text = "Test: " + WebhookSettingsService.DescribeResult(result);
+            TestStatus.Foreground = result.Ok ? Good : Bad;
+            LastSent.Text = "Last sent: " + (WebhookSettingsService.DescribeLast(_webhook.Read().Last) ?? "never");
+        }
+        finally
+        {
+            WebhookTest.IsEnabled = true;
+        }
     }
 
     private void OnClose(object sender, RoutedEventArgs e) => Close();

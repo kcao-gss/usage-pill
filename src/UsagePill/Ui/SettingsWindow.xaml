@@ -1,11 +1,56 @@
 <Window x:Class="UsagePill.Ui.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Usage Pill settings" Width="340" SizeToContent="Height"
+        Title="Usage Pill settings" Width="700" SizeToContent="Height"
         ResizeMode="NoResize" WindowStartupLocation="CenterScreen"
         Background="#FF202430" Foreground="#FFEEF1F6"
         FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="12">
     <Window.Resources>
+        <SolidColorBrush x:Key="Field" Color="#FF2B2F38" />
+        <SolidColorBrush x:Key="Hairline" Color="#FF3E424A" />
+        <SolidColorBrush x:Key="Ok" Color="#FF3ECF8E" />
+        <SolidColorBrush x:Key="Bad" Color="#FFFF6B6B" />
+
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="{StaticResource Field}" />
+            <Setter Property="Foreground" Value="#FFEEF1F6" />
+            <Setter Property="CaretBrush" Value="#FFEEF1F6" />
+            <Setter Property="BorderBrush" Value="{StaticResource Hairline}" />
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="Margin" Value="0,3" />
+        </Style>
+        <Style TargetType="PasswordBox">
+            <Setter Property="Background" Value="{StaticResource Field}" />
+            <Setter Property="Foreground" Value="#FFEEF1F6" />
+            <Setter Property="CaretBrush" Value="#FFEEF1F6" />
+            <Setter Property="BorderBrush" Value="{StaticResource Hairline}" />
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="Margin" Value="0,3" />
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="Foreground" Value="#FFEEF1F6" />
+            <Setter Property="Padding" Value="14,5" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Chrome" Background="{StaticResource Field}" BorderBrush="{StaticResource Hairline}"
+                                BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="#FF3E424A" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- A ring color choice: a filled dot, outlined once it is the selected color. -->
         <Style x:Key="Swatch" TargetType="RadioButton">
             <Setter Property="Width" Value="24" />
@@ -33,7 +78,13 @@
             </Setter>
         </Style>
     </Window.Resources>
-    <StackPanel Margin="16">
+    <Grid>
+    <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="340" />
+        <ColumnDefinition Width="1" />
+        <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+    <StackPanel Grid.Column="0" Margin="16">
         <TextBlock Text="RINGS" Opacity="0.5" FontWeight="SemiBold" Margin="0,0,0,6" />
         <CheckBox x:Name="RingSession" Content="Session (5 hours)" Margin="0,3" Foreground="#FFEEF1F6" IsChecked="True" IsEnabled="False" />
         <CheckBox x:Name="RingWeeklyAll" Content="Weekly, all models" Margin="0,3" Foreground="#FFEEF1F6" />
@@ -78,6 +129,41 @@
 
         <CheckBox x:Name="StartWithWindows" Content="Start with Windows" Margin="0,14,0,0" Foreground="#FFEEF1F6" />
 
-        <Button Content="Close" Click="OnClose" Margin="0,16,0,0" Padding="14,5" HorizontalAlignment="Right" />
+        <Button Content="Close" Click="OnClose" Margin="0,16,0,0" HorizontalAlignment="Right" />
     </StackPanel>
+
+    <Border Grid.Column="1" Background="{StaticResource Hairline}" />
+
+    <StackPanel Grid.Column="2" Margin="16">
+        <TextBlock Text="WEBHOOK" Opacity="0.5" FontWeight="SemiBold" Margin="0,0,0,6" />
+        <TextBlock Text="Posts once per threshold per day when the tray percentage crosses it." TextWrapping="Wrap" Opacity="0.7" Margin="0,0,0,6" />
+        <CheckBox x:Name="WebhookEnabled" Content="Enable webhook push" Margin="0,6,0,3" Foreground="#FFEEF1F6" />
+
+        <TextBlock Text="URL" Margin="0,10,0,0" />
+        <TextBox x:Name="WebhookUrl" AutomationProperties.Name="Webhook URL" />
+
+        <DockPanel Margin="0,8,0,0">
+            <TextBlock DockPanel.Dock="Right" x:Name="KeyStatus" Text="not set" />
+            <TextBlock Text="Key" />
+        </DockPanel>
+        <PasswordBox x:Name="WebhookKey" AutomationProperties.Name="New webhook key" />
+        <TextBlock Text="Type a new key to replace the stored one. The stored key is never shown." Opacity="0.55" TextWrapping="Wrap" FontSize="11" />
+
+        <TextBlock Text="Thresholds (percent, comma separated)" Margin="0,10,0,0" />
+        <TextBox x:Name="WebhookThresholds" AutomationProperties.Name="Webhook thresholds" />
+
+        <TextBlock x:Name="EnvNote" Foreground="#FFFFB84D" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed" />
+        <TextBlock x:Name="WebhookError" Foreground="{StaticResource Bad}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed" />
+
+        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+            <Button x:Name="WebhookSave" Content="Save" Click="OnWebhookSave" Margin="0,0,8,0" />
+            <Button x:Name="WebhookTest" Content="Send test" Click="OnWebhookTest" />
+        </StackPanel>
+
+        <TextBlock Text="STATUS" Opacity="0.5" FontWeight="SemiBold" Margin="0,16,0,6" />
+        <TextBlock x:Name="ActiveStatus" TextWrapping="Wrap" Margin="0,2" />
+        <TextBlock x:Name="TestStatus" TextWrapping="Wrap" Margin="0,2" Visibility="Collapsed" />
+        <TextBlock x:Name="LastSent" TextWrapping="Wrap" Margin="0,2" />
+    </StackPanel>
+    </Grid>
 </Window>
