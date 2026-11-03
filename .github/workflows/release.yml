@@ -63,10 +63,32 @@ jobs:
           -p:EnableCompressionInSingleFile=true
           --output publish/self-contained
 
+      # The status CLI (usage-pill.exe) goes beside UsagePill.exe in both zips.
+      - name: Publish CLI self-contained
+        run: >
+          dotnet publish src/UsagePill.Cli/UsagePill.Cli.csproj
+          --configuration Release
+          --runtime win-x64
+          --self-contained true
+          -p:Version=${{ steps.version.outputs.version }}
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          --output publish/self-contained
+
       # Small, but needs the .NET 8 Desktop Runtime installed.
       - name: Publish framework-dependent
         run: >
           dotnet publish src/UsagePill/UsagePill.csproj
+          --configuration Release
+          --runtime win-x64
+          --self-contained false
+          -p:Version=${{ steps.version.outputs.version }}
+          --output publish/framework-dependent
+
+      - name: Publish CLI framework-dependent
+        run: >
+          dotnet publish src/UsagePill.Cli/UsagePill.Cli.csproj
           --configuration Release
           --runtime win-x64
           --self-contained false
