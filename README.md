@@ -250,6 +250,42 @@ The ring size range and the vertical layout, side by side:
 
 ![The pill in vertical orientation](docs/images/vertical.png)
 
+## Webhook push
+
+The pill can POST to a webhook the first time its headline number (the percentage the tray
+icon shows: the session ring, or Today for a spend-only account) crosses each threshold in a
+local day. It is off until both a URL and a key are set.
+
+Set them in `%APPDATA%\usage-pill\webhook.json` (the pill never writes this file):
+
+```json
+{
+  "url": "https://example.com/hooks/usage",
+  "key": "your-secret",
+  "thresholds": [80, 100]
+}
+```
+
+or with environment variables, which win over the file field by field:
+`USAGE_PILL_WEBHOOK_URL`, `USAGE_PILL_WEBHOOK_KEY`, `USAGE_PILL_WEBHOOK_THRESHOLDS`
+(comma separated, for example `80,100`). `thresholds` defaults to `[80, 100]`; values outside
+1 to 1000 are dropped. The URL must be http or https.
+
+Each crossing sends `Authorization: Bearer <key>` and this body:
+
+```json
+{"usage_percent": 83, "threshold": 80, "timestamp": "2026-11-03T11:48:00-06:00", "source": "usage-pill"}
+```
+
+Each threshold fires once per local day. What has fired is kept in
+`%APPDATA%\usage-pill\webhook-state.json`, so a restart does not refire. A network error or
+5xx is retried up to 3 tries (2 s, then 4 s apart) in the background, never on the UI thread;
+the only thing logged on failure is `webhook post failed: <status or exception type>`. The
+URL and key are never logged.
+
+To check the setup end to end, right-click the pill and choose **Send webhook test**. It
+posts `"threshold": 0` with `"test": true` and shows a tray balloon with the result.
+
 ## When things go wrong
 
 | What you see | What it means |

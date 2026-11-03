@@ -65,6 +65,8 @@ public sealed class TrayIcon : IDisposable
         _startWithWindowsItem.Click += (_, _) => StartWithWindowsToggled?.Invoke(this, EventArgs.Empty);
         _menu.Items.Add(_startWithWindowsItem);
 
+        _menu.Items.Add("Send webhook test", null, (_, _) => WebhookTestRequested?.Invoke(this, EventArgs.Empty));
+
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("Quit", null, (_, _) => QuitRequested?.Invoke(this, EventArgs.Empty));
 
@@ -77,6 +79,7 @@ public sealed class TrayIcon : IDisposable
     public event EventHandler? TogglePillRequested;
     public event EventHandler? SettingsRequested;
     public event EventHandler? StartWithWindowsToggled;
+    public event EventHandler? WebhookTestRequested;
     public event EventHandler? QuitRequested;
 
     /// <summary>
@@ -94,6 +97,14 @@ public sealed class TrayIcon : IDisposable
     /// COM or ACL error) as a balloon tip anchored to the tray icon, instead of swallowing it
     /// silently or letting it escape to the unhandled-exception handler.
     /// </summary>
+    public void ShowInfo(string title, string message)
+    {
+        _icon.BalloonTipTitle = title;
+        _icon.BalloonTipText = message;
+        _icon.BalloonTipIcon = ToolTipIcon.Info;
+        _icon.ShowBalloonTip(5000);
+    }
+
     public void ShowError(string title, string message)
     {
         _icon.BalloonTipTitle = title;
