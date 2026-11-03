@@ -256,20 +256,47 @@ The pill can POST to a webhook the first time its headline number (the percentag
 icon shows: the session ring, or Today for a spend-only account) crosses each threshold in a
 local day. It is off until both a URL and a key are set.
 
-Set them in `%APPDATA%\usage-pill\webhook.json` (the pill never writes this file):
+### Settings page
+
+Right-click the pill, choose **Settings...**. The right-hand column is the webhook:
+
+- **Enable webhook push**: the on/off switch.
+- **URL**: the endpoint, http or https.
+- **Key**: shows only `set` or `not set`. The stored key is never displayed. Type a new key to
+  replace it; leave it blank to keep the current one.
+- **Thresholds**: percentages, comma separated, default `80, 100`.
+- **Save** writes `webhook.json` and applies it to the running pill at once.
+- **Send test** posts a test payload with the values currently in the form (saved or not) and
+  shows the HTTP status code it got back.
+- **Status** shows whether the webhook is active, and the time and result of the last post.
+
+### Config file
+
+The page edits `%APPDATA%\usage-pill\webhook.json`, which you can also write by hand (the pill
+only writes it when you press Save):
 
 ```json
 {
   "url": "https://example.com/hooks/usage",
   "key": "your-secret",
-  "thresholds": [80, 100]
+  "thresholds": [80, 100],
+  "enabled": true
 }
 ```
 
-or with environment variables, which win over the file field by field:
+`thresholds` and `enabled` are optional (defaults `[80, 100]` and `true`). A file without them
+still loads. Note that a build older than the settings page ignores `enabled`.
+
+Environment variables override the file field by field:
 `USAGE_PILL_WEBHOOK_URL`, `USAGE_PILL_WEBHOOK_KEY`, `USAGE_PILL_WEBHOOK_THRESHOLDS`
-(comma separated, for example `80,100`). `thresholds` defaults to `[80, 100]`; values outside
-1 to 1000 are dropped. The URL must be http or https.
+(comma separated, for example `80,100`). `"enabled": false` in the file wins over them. The page
+says which fields the environment is overriding, without showing the values. Values outside
+1 to 1000 are dropped.
+
+`USAGE_PILL_DATA_DIR` moves every Usage Pill file (settings, webhook, state, ledger) out of
+`%APPDATA%\usage-pill`. Use it to run a test instance with a dummy config.
+
+### What gets sent
 
 Each crossing sends `Authorization: Bearer <key>` and this body:
 
@@ -277,14 +304,59 @@ Each crossing sends `Authorization: Bearer <key>` and this body:
 {"usage_percent": 83, "threshold": 80, "timestamp": "2026-11-03T11:48:00-06:00", "source": "usage-pill"}
 ```
 
-Each threshold fires once per local day. What has fired is kept in
+Each threshold fires once per local day. What has fired, and the last post's result, are kept in
 `%APPDATA%\usage-pill\webhook-state.json`, so a restart does not refire. A network error or
 5xx is retried up to 3 tries (2 s, then 4 s apart) in the background, never on the UI thread;
 the only thing logged on failure is `webhook post failed: <status or exception type>`. The
 URL and key are never logged.
 
-To check the setup end to end, right-click the pill and choose **Send webhook test**. It
-posts `"threshold": 0` with `"test": true` and shows a tray balloon with the result.
+**Send test** (settings page) and **Send webhook test** (tray menu) post `"threshold": 0` with
+`"test": true`.
+
+## Status CLI
+
+`usage-pill.exe` is a small console program for scripts and agents. It reads the same usage
+endpoint, with the same logic, as the tray, and prints the tray's headline percentage, spend,
+the reset time and which webhook thresholds were crossed today. It never prints the webhook key,
+a token or the URL.
+
+```
+usage-pill status [--json] [--fresh]
+```
+
+Exit codes: `0` under 80%, `1` at 80% or more, `2` at 100% or more, `3` on an error or no data.
+They are fixed, whatever thresholds the webhook uses. A reading is cached for 60 seconds so a
+polling agent cannot hammer the usage endpoint; `--fresh` skips the cache.
+
+```
+> usage-pill status
+Usage Pill: session 29%, resets 2026-11-03T17:00:00-06:00
+Thresholds 80, 100 crossed today: none
+> usage-pill status --json
+{"ok":true,"exit_code":0,"headline_percent":29,"headline_kind":"session","resets_at":"2026-11-03T17:00:00-06:00","captured_at":"2026-11-03T15:41:07-06:00","thresholds":[80,100],"crossed_today":[],"fired_today":[]}
+```
+
+`headline_kind` is `session`, or `spend_today` for a spend-only account (which also gets a
+`spend` object with today's spend and the month's). `crossed_today` is the thresholds the
+reading is at or over now plus any the webhook already fired today; `fired_today` is just the
+latter. On failure: `{"ok":false,"exit_code":3,"error":"..."}` with a fixed phrase, never raw
+error text.
+
+From an agent on Windows, call the exe by path (it sits next to `UsagePill.exe`), for example in
+PowerShell:
+
+```powershell
+$s = & "$env:USERPROFILE\Documents\UsagePill-<version>-win-x64-framework-dependent\usage-pill.exe" status --json | ConvertFrom-Json
+if ($LASTEXITCODE -ge 1) { "usage at $($s.headline_percent)%" }
+```
+
+From an agent in WSL, run the Windows exe through interop; stdout and the exit code come
+through:
+
+```bash
+PILL='/mnt/c/Users/<you>/Documents/UsagePill-<version>-win-x64-framework-dependent/usage-pill.exe'
+"$PILL" status --json; echo "exit=$?"
+```
 
 ## When things go wrong
 
