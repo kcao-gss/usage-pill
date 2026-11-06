@@ -54,6 +54,12 @@ public sealed record WebhookConfig(Uri Url, string Key, IReadOnlyList<int> Thres
 {
     public static readonly IReadOnlyList<int> DefaultThresholds = new[] { 80, 100 };
 
+    /// <summary>
+    /// The weekly pushes fire at these percentages of the weekly budget. Fixed, not part of
+    /// webhook.json, so changing the weekly rule never touches the webhook settings.
+    /// </summary>
+    public static readonly IReadOnlyList<int> WeeklyThresholds = new[] { 50, 80, 100 };
+
     public const string UrlVar = "USAGE_PILL_WEBHOOK_URL";
     public const string KeyVar = "USAGE_PILL_WEBHOOK_KEY";
     public const string ThresholdsVar = "USAGE_PILL_WEBHOOK_THRESHOLDS";

@@ -95,11 +95,12 @@ public sealed class WebhookSettingsService
         return await _notifier.SendTestAsync(percent, new WebhookConfig(uri, key, thresholds)).ConfigureAwait(false);
     }
 
-    /// <summary>"2026-11-03 15:20 -06:00, threshold 80, HTTP 200" for display; null when nothing has been sent.</summary>
+    /// <summary>"2026-11-03 15:20 -06:00, threshold 80, HTTP 200" (or "weekly threshold 80") for display; null when nothing has been sent.</summary>
     public static string? DescribeLast(WebhookLastSent? last)
     {
         if (last is null) return null;
-        var what = last.Test ? "test" : "threshold " + last.Threshold.ToString(CultureInfo.InvariantCulture);
+        var threshold = (last.Window == WebhookWindow.Weekly ? "weekly threshold " : "threshold ") + last.Threshold.ToString(CultureInfo.InvariantCulture);
+        var what = last.Test ? "test" : threshold;
         var outcome = last.Ok ? "HTTP " + last.Status : "failed: " + (last.Error ?? "unknown");
         var at = DateTimeOffset.TryParse(last.At, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
             ? parsed.ToString("yyyy-MM-dd HH:mm zzz", CultureInfo.InvariantCulture)

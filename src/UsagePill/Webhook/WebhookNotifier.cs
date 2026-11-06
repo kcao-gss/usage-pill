@@ -1,3 +1,5 @@
+using UsagePill.Pacing;
+
 namespace UsagePill.Webhook;
 
 /// <summary>
@@ -30,21 +32,34 @@ public sealed class WebhookNotifier
     public void Reconfigure(WebhookConfig? config) =>
         _active = config is null ? null : new Active(config, new WebhookTracker(config.Thresholds, _store, _zone));
 
-    /// <summary>Call on the UI thread with the number the pill shows; null when it shows no data.</summary>
-    public Task? Observe(int? percent)
+    /// <summary>
+    /// Call on the UI thread with the number the pill shows (null when it shows no data) and, for a
+    /// spend-only account, the weekly budget. Posts every newly crossed daily threshold with
+    /// window "daily" and every newly crossed weekly threshold (50, 80, 100) with window "weekly".
+    /// </summary>
+    public Task? Observe(int? percent, WeeklyBudget? weekly = null)
     {
-        if (_active is not { } active || percent is not { } shown) return null;
+        if (_active is not { } active) return null;
 
         var now = _time.GetLocalNow();
-        var crossed = active.Tracker.Crossed(shown, now);
-        if (crossed.Count == 0) return null;
+        var posts = new List<(int Percent, int Threshold, string Window)>();
+        if (percent is { } shown)
+        {
+            posts.AddRange(active.Tracker.Crossed(shown, now).Select(t => (shown, t, WebhookWindow.Daily)));
+        }
+        if (weekly is not null)
+        {
+            var week = weekly.WholePercent;
+            posts.AddRange(active.Tracker.CrossedWeekly(week, weekly.Monday).Select(t => (week, t, WebhookWindow.Weekly)));
+        }
+        if (posts.Count == 0) return null;
 
         return Task.Run(async () =>
         {
-            foreach (var threshold in crossed)
+            foreach (var (shownPercent, threshold, window) in posts)
             {
-                var result = await _client.PostAsync(active.Config, new WebhookPayload(shown, threshold, WebhookPayload.Stamp(now))).ConfigureAwait(false);
-                Record(now, threshold, result, test: false);
+                var result = await _client.PostAsync(active.Config, new WebhookPayload(shownPercent, threshold, WebhookPayload.Stamp(now), Window: window)).ConfigureAwait(false);
+                Record(now, threshold, result, test: false, window);
             }
         });
     }
@@ -62,13 +77,13 @@ public sealed class WebhookNotifier
         var now = _time.GetLocalNow();
         var payload = new WebhookPayload(percent ?? 0, 0, WebhookPayload.Stamp(now)) { Test = true };
         var result = await Task.Run(() => _client.PostAsync(config, payload)).ConfigureAwait(false);
-        Record(now, 0, result, test: true);
+        Record(now, 0, result, test: true, WebhookWindow.Daily);
         return result;
     }
 
-    private void Record(DateTimeOffset at, int threshold, WebhookResult result, bool test) =>
+    private void Record(DateTimeOffset at, int threshold, WebhookResult result, bool test, string window) =>
         _store.Update(state => state with
         {
-            LastSent = new WebhookLastSent(WebhookPayload.Stamp(at), threshold, result.Ok, result.Status, result.Error, test),
+            LastSent = new WebhookLastSent(WebhookPayload.Stamp(at), threshold, result.Ok, result.Status, result.Error, test, window),
         });
 }

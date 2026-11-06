@@ -190,6 +190,106 @@ public class WebhookTests : IDisposable
         Assert.True(doc.RootElement.GetProperty("test").GetBoolean());
     }
 
+    // --- weekly ---
+
+    private static readonly DateOnly Week1 = new(2026, 11, 2);
+    private static readonly DateOnly Week2 = new(2026, 11, 9);
+
+    [Fact]
+    public void WeeklyFiresAtFiftyEightyAndHundredOncePerWeekWhateverTheDailyThresholdsAre()
+    {
+        // The daily thresholds here are just 90; the weekly ones are fixed.
+        var t = Tracker(90);
+        Assert.Empty(t.CrossedWeekly(49, Week1));
+        Assert.Equal(new[] { 50 }, t.CrossedWeekly(50, Week1));
+        Assert.Equal(new[] { 80 }, t.CrossedWeekly(85, Week1));
+        Assert.Empty(t.CrossedWeekly(85, Week1));
+        Assert.Empty(t.CrossedWeekly(10, Week1));
+        Assert.Equal(new[] { 100 }, t.CrossedWeekly(120, Week1));
+        Assert.Empty(t.CrossedWeekly(120, Week1));
+    }
+
+    [Fact]
+    public void AJumpPastSeveralWeeklyThresholdsFiresAllOfThem()
+    {
+        Assert.Equal(new[] { 50, 80, 100 }, Tracker(90).CrossedWeekly(130, Week1));
+    }
+
+    [Fact]
+    public void TheNextMondayRearmsEveryWeeklyThreshold()
+    {
+        var t = Tracker(90);
+        Assert.Equal(new[] { 50, 80, 100 }, t.CrossedWeekly(130, Week1));
+
+        Assert.Equal(new[] { 50 }, t.CrossedWeekly(55, Week2));
+        Assert.Empty(t.CrossedWeekly(55, Week2));
+    }
+
+    [Fact]
+    public void WeeklyFiredStateSurvivesARestart()
+    {
+        Tracker(90).CrossedWeekly(85, Week1);
+
+        var restarted = Tracker(90);
+        Assert.Empty(restarted.CrossedWeekly(85, Week1));
+        Assert.Equal(new[] { 100 }, restarted.CrossedWeekly(100, Week1));
+    }
+
+    [Fact]
+    public void DailyAndWeeklyStateDoNotResetEachOther()
+    {
+        var t = Tracker(80);
+        Assert.Equal(new[] { 80 }, t.Crossed(90, At(3)));
+        Assert.Equal(new[] { 50, 80 }, t.CrossedWeekly(90, Week1));
+
+        // A new day re-arms the daily threshold but not the week's.
+        Assert.Equal(new[] { 80 }, t.Crossed(90, At(4)));
+        Assert.Empty(t.CrossedWeekly(90, Week1));
+
+        // A new week re-arms the weekly thresholds but not the day's.
+        Assert.Equal(new[] { 50, 80 }, t.CrossedWeekly(90, Week2));
+        Assert.Empty(t.Crossed(90, At(4, 13)));
+    }
+
+    [Fact]
+    public void AStateFileFromBeforeTheWeeklyWindowStillLoads()
+    {
+        File.WriteAllText(StatePath, """
+            { "day": "2026-11-03", "fired": [80], "lastSent": { "at": "2026-11-03T11:48:00-06:00", "threshold": 80, "ok": true, "status": 200, "error": null, "test": false } }
+            """);
+        var store = new WebhookStateStore(StatePath);
+
+        Assert.Equal("daily", store.Load().LastSent!.Window);
+        Assert.Empty(store.WeeklyFiredIn(Week1));
+        Assert.Equal(new[] { 80 }, store.FiredOn(At(3), Utc));
+        Assert.Equal(new[] { 50 }, new WebhookTracker(new[] { 80 }, store, Utc).CrossedWeekly(55, Week1));
+        Assert.Equal(new[] { 80 }, store.Load().Fired);
+    }
+
+    [Fact]
+    public async Task NotifierPostsWeeklyCrossingsWithWindowWeeklyAndDailyOnesWithWindowDaily()
+    {
+        var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        var (client, _, _) = ClientFor(handler);
+        var notifier = new WebhookNotifier(Config, new WebhookStateStore(StatePath), client, TimeProvider.System, Utc);
+        var week = new UsagePill.Pacing.WeeklyBudget(
+            Used: 200m, Limit: 233.33m, CarriedOver: 0m, Week1,
+            new DateTimeOffset(2026, 11, 2, 0, 0, 0, TimeSpan.FromHours(-6)),
+            new DateTimeOffset(2026, 11, 9, 0, 0, 0, TimeSpan.FromHours(-6)));
+
+        await notifier.Observe(85, week)!;
+
+        var posts = handler.Calls
+            .Select(c => JsonDocument.Parse(c.Body).RootElement)
+            .Select(e => (e.GetProperty("window").GetString()!, e.GetProperty("threshold").GetInt32(), e.GetProperty("usage_percent").GetInt32()))
+            .ToArray();
+        Assert.Equal(new[] { ("daily", 80, 85), ("weekly", 50, 85), ("weekly", 80, 85) }, posts);
+
+        // Nothing new on the next reading, and no weekly push without a weekly budget.
+        Assert.Null(notifier.Observe(86, week));
+        Assert.Null(notifier.Observe(90, null));
+    }
+
     // --- config ---
 
     private string ConfigPath => Path.Combine(_dir, "webhook.json");

@@ -301,17 +301,29 @@ says which fields the environment is overriding, without showing the values. Val
 Each crossing sends `Authorization: Bearer <key>` and this body:
 
 ```json
-{"usage_percent": 83, "threshold": 80, "timestamp": "2026-11-03T11:48:00-06:00", "source": "usage-pill"}
+{"usage_percent": 83, "threshold": 80, "timestamp": "2026-11-03T11:48:00-06:00", "source": "usage-pill", "window": "daily"}
 ```
 
-Each threshold fires once per local day. What has fired, and the last post's result, are kept in
+Each daily threshold fires once per local day. What has fired, and the last post's result, are kept in
 `%APPDATA%\usage-pill\webhook-state.json`, so a restart does not refire. A network error or
 5xx is retried up to 3 tries (2 s, then 4 s apart) in the background, never on the UI thread;
 the only thing logged on failure is `webhook post failed: <status or exception type>`. The
 URL and key are never logged.
 
 **Send test** (settings page) and **Send webhook test** (tray menu) post `"threshold": 0` with
-`"test": true`.
+`"test": true` and `"window": "daily"`.
+
+### Weekly pushes
+
+A spend-only account's weekly budget (see **Weekly budget** below) also pushes, at 50, 80 and 100
+percent of the week, with `"window": "weekly"` and `usage_percent` the week's percent:
+
+```json
+{"usage_percent": 52, "threshold": 50, "timestamp": "2026-11-06T11:48:00-06:00", "source": "usage-pill", "window": "weekly"}
+```
+
+The weekly thresholds are fixed and are not part of `webhook.json`. Each fires once per week and
+all re-arm on Monday 00:00 America/Chicago. Every other push carries `"window": "daily"`.
 
 ## Status CLI
 
@@ -341,6 +353,34 @@ Thresholds 80, 100 crossed today: none
 reading is at or over now plus any the webhook already fired today; `fired_today` is just the
 latter. On failure: `{"ok":false,"exit_code":3,"error":"..."}` with a fixed phrase, never raw
 error text.
+
+### Weekly budget (spend-only accounts)
+
+A spend-only account also gets a `weekly` object and a `sources` object:
+
+```json
+"weekly":{"percent":50,"used":117.92,"limit":233.33,"carried_over":52.98,"week_start":"2026-11-02T00:00:00-06:00","week_end":"2026-11-08T23:59:00-06:00","resets_at":"2026-11-09T00:00:00-06:00","source":"derived"}
+```
+
+The usage endpoint reports a monthly spend cap only: no weekly limit, no `seven_day` window and no
+daily cap. So the weekly budget is **derived by the pill, not an official limit**. The week is the
+calendar week Monday 00:00 to Sunday 23:59 in America/Chicago, never a rolling 7 days. Its
+`limit` is the monthly cap pro rata for the week's time inside the cap's month (a full week is
+cap x 7 / days in the month) and `used` is the spend since Monday 00:00 from the pill's own
+ledger. A day that spends less than its share passes the rest forward to the later days of the
+week; `carried_over` is that amount so far (negative when earlier days overspent). Everything,
+the limit and the carry-over alike, starts fresh every Monday 00:00 Chicago: unused budget does not
+carry into the next week. `percent` is not capped at 100. It never changes the exit code, which
+stays on the daily headline.
+
+`sources` labels each number: `endpoint` (straight from the usage endpoint) or `derived`
+(computed by the pill). `month_used` and `month_limit` are `endpoint`; a session account's
+`headline_percent` and `resets_at` are `endpoint` too; everything else is `derived`, and so is the
+whole `weekly` object (`"source": "derived"`).
+
+The pill's **This week** ring is a separate figure with its own rules (Monday to Sunday in local
+time, a short week at either end of the month joins its neighbour, and the share rolls forward from
+earlier weeks). It is not the `weekly` object.
 
 From an agent on Windows, call the exe by path (it sits next to `UsagePill.exe`), for example in
 PowerShell:

@@ -10,7 +10,8 @@ public sealed record WebhookPayload(
     [property: JsonPropertyName("usage_percent")] double UsagePercent,
     [property: JsonPropertyName("threshold")] int Threshold,
     [property: JsonPropertyName("timestamp")] string Timestamp,
-    [property: JsonPropertyName("source")] string Source = "usage-pill")
+    [property: JsonPropertyName("source")] string Source = "usage-pill",
+    [property: JsonPropertyName("window")] string Window = WebhookWindow.Daily)
 {
     /// <summary>Present only on a test-send, so a receiver can tell it from a real crossing.</summary>
     [JsonPropertyName("test")]

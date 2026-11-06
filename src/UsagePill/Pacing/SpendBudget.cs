@@ -29,7 +29,8 @@ public sealed record SpendBudget(
     string MonthName,
     DateTimeOffset ResetsAt,
     decimal EvenSplit,
-    IReadOnlyList<SpendDayBar> Days)
+    IReadOnlyList<SpendDayBar> Days,
+    WeeklyBudget Weekly)
 {
     /// <summary><paramref name="ledger"/> must already hold <paramref name="spend"/>, recorded on day <paramref name="today"/>.</summary>
     public static SpendBudget Compute(SpendInfo spend, SpendLedger ledger, SpendMonth month, int today)
@@ -57,7 +58,8 @@ public sealed record SpendBudget(
             month.Name,
             month.Span.End,
             spend.Limit / month.Days.Count,
-            bars);
+            bars,
+            WeeklyBudget.Compute(spend, ledger, month, today));
     }
 
     private static SpendPace Pace(SpendInfo spend, SpendLedger ledger, SpendMonth month, int first, int length)
@@ -70,6 +72,6 @@ public sealed record SpendBudget(
     private static decimal Share(SpendInfo spend, SpendMonth month, int first, decimal opening, int length) =>
         (spend.Limit - opening) / (month.Days.Count - first) * length;
 
-    private static decimal Opening(SpendInfo spend, SpendLedger ledger, SpendMonth month, int day) =>
+    internal static decimal Opening(SpendInfo spend, SpendLedger ledger, SpendMonth month, int day) =>
         ledger.OpeningOf(month.Days[day].Date, startsMonth: day == 0) ?? spend.Used;
 }

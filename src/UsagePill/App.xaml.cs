@@ -153,7 +153,7 @@ public partial class App : Application
         // Fire-and-forget: Observe posts on a background task, so a slow or dead endpoint never
         // holds up the UI.
         _budget = budget;
-        _ = _webhook.Observe(LimitDisplay.HeadlinePercent(state.Snapshot, budget));
+        _ = _webhook.Observe(LimitDisplay.HeadlinePercent(state.Snapshot, budget), budget?.Weekly);
     }
 
     private async Task SendWebhookTestAsync()

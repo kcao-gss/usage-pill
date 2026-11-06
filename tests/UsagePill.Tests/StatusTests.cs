@@ -67,6 +67,72 @@ public class StatusTests : IDisposable
     }
 
     [Fact]
+    public async Task ASpendOnlyAccountGetsADerivedWeeklyBlockInChicagoTime()
+    {
+        var report = await Service(_ => Task.FromResult(SpendOnly(30m, 100m))).RunAsync(true, default);
+
+        // November is 30 budget days: $100 x 7 / 30. Nothing spent before the first reading.
+        var weekly = report.Data!.Weekly!;
+        Assert.Equal(23.33m, weekly.Limit);
+        Assert.Equal(0m, weekly.Used);
+        Assert.Equal(0, weekly.Percent);
+        Assert.Equal(StatusSource.Derived, weekly.Source);
+
+        using var json = JsonDocument.Parse(report.ToJson(Zone));
+        var block = json.RootElement.GetProperty("weekly");
+        Assert.Equal("2026-11-02T00:00:00-06:00", block.GetProperty("week_start").GetString());
+        Assert.Equal("2026-11-08T23:59:00-06:00", block.GetProperty("week_end").GetString());
+        Assert.Equal("2026-11-09T00:00:00-06:00", block.GetProperty("resets_at").GetString());
+        Assert.Equal("derived", block.GetProperty("source").GetString());
+    }
+
+    [Fact]
+    public async Task EveryNumberIsLabelledEndpointOrDerived()
+    {
+        var spendOnly = await Service(_ => Task.FromResult(SpendOnly(30m, 100m))).RunAsync(true, default);
+        using var spend = JsonDocument.Parse(spendOnly.ToJson(Zone));
+        var sources = spend.RootElement.GetProperty("sources");
+        Assert.Equal("derived", sources.GetProperty("headline_percent").GetString());
+        Assert.Equal("derived", sources.GetProperty("resets_at").GetString());
+        Assert.Equal("derived", sources.GetProperty("spend").GetProperty("today").GetString());
+        Assert.Equal("derived", sources.GetProperty("spend").GetProperty("today_share").GetString());
+        Assert.Equal("endpoint", sources.GetProperty("spend").GetProperty("month_used").GetString());
+        Assert.Equal("endpoint", sources.GetProperty("spend").GetProperty("month_limit").GetString());
+
+        var session = await Service(_ => Task.FromResult(Session(40))).RunAsync(true, default);
+        using var sessionJson = JsonDocument.Parse(session.ToJson(Zone));
+        Assert.Equal("endpoint", sessionJson.RootElement.GetProperty("sources").GetProperty("headline_percent").GetString());
+        Assert.Equal("endpoint", sessionJson.RootElement.GetProperty("sources").GetProperty("resets_at").GetString());
+    }
+
+    [Fact]
+    public async Task ASessionAccountHasNoWeeklyBlock()
+    {
+        var report = await Service(_ => Task.FromResult(Session(40))).RunAsync(true, default);
+
+        Assert.Null(report.Data!.Weekly);
+        using var json = JsonDocument.Parse(report.ToJson(Zone));
+        Assert.False(json.RootElement.TryGetProperty("weekly", out _));
+    }
+
+    [Fact]
+    public async Task TheExitCodeStaysOnTheDailyHeadlineWhateverTheWeeklyReads()
+    {
+        // $30 went in on Nov 2 against a weekly limit of 23.33, so the week reads 128. Today spent nothing.
+        var monthStart = new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
+        var ledger = SpendLedger.Empty
+            .Record(new SpendInfo(0m, 100m, "USD", Severity.Normal), monthStart, new DateOnly(2026, 11, 1))
+            .Record(new SpendInfo(30m, 100m, "USD", Severity.Normal), monthStart, new DateOnly(2026, 11, 2));
+        new SpendLedgerStore(Path.Combine(_dir, "spend-ledger.json")).Save(ledger);
+
+        var report = await Service(_ => Task.FromResult(SpendOnly(30m, 100m))).RunAsync(true, default);
+
+        Assert.Equal(128, report.Data!.Weekly!.Percent);
+        Assert.Equal(0, report.Data.Percent);
+        Assert.Equal(0, report.ExitCode);
+    }
+
+    [Fact]
     public async Task ASpendOnlyAccountReportsTodaysShareAndSpend()
     {
         var report = await Service(_ => Task.FromResult(SpendOnly(30m, 100m))).RunAsync(true, default);

@@ -5,11 +5,31 @@ using UsagePill.Settings;
 
 namespace UsagePill.Webhook;
 
-/// <summary>The outcome of the most recent post, real or test. <see cref="Error"/> is a status or exception type, never a message.</summary>
-public sealed record WebhookLastSent(string At, int Threshold, bool Ok, int? Status, string? Error, bool Test);
+/// <summary>
+/// The outcome of the most recent post, real or test. <see cref="Error"/> is a status or exception
+/// type, never a message. <see cref="Window"/> is "daily" or "weekly"; a state file from before the
+/// weekly window existed has none, and every post then was a daily one.
+/// </summary>
+public sealed record WebhookLastSent(string At, int Threshold, bool Ok, int? Status, string? Error, bool Test, string Window = WebhookWindow.Daily);
 
-/// <summary>Which thresholds have fired, and on which local day, plus the last post's outcome.</summary>
-public sealed record WebhookState(string Day, IReadOnlyList<int> Fired, WebhookLastSent? LastSent = null)
+/// <summary>The two windows a push can describe. The payload carries the name as <c>window</c>.</summary>
+public static class WebhookWindow
+{
+    public const string Daily = "daily";
+    public const string Weekly = "weekly";
+}
+
+/// <summary>
+/// Which thresholds have fired, and on which local day, plus the last post's outcome. The weekly
+/// pair is the same for the America/Chicago week named by its Monday date. A state file from before
+/// the weekly window existed has neither, which reads as nothing fired this week.
+/// </summary>
+public sealed record WebhookState(
+    string Day,
+    IReadOnlyList<int> Fired,
+    WebhookLastSent? LastSent = null,
+    string Week = "",
+    IReadOnlyList<int>? WeeklyFired = null)
 {
     public static readonly WebhookState Empty = new("", Array.Empty<int>());
 }
@@ -86,6 +106,16 @@ public sealed class WebhookStateStore
         var state = Load();
         return state.Day == DayOf(now, zone) ? state.Fired : Array.Empty<int>();
     }
+
+    /// <summary>The weekly thresholds already fired in the week that began on Monday <paramref name="monday"/>.</summary>
+    public IReadOnlyList<int> WeeklyFiredIn(DateOnly monday)
+    {
+        var state = Load();
+        return state.Week == WeekOf(monday) ? state.WeeklyFired ?? Array.Empty<int>() : Array.Empty<int>();
+    }
+
+    /// <summary>The week, as the state file records it: its Monday's date.</summary>
+    public static string WeekOf(DateOnly monday) => monday.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }
 
 /// <summary>
@@ -118,6 +148,27 @@ public sealed class WebhookTracker
             crossed = _thresholds.Where(t => percent >= t && !fired.Contains(t)).Order().ToArray();
             if (crossed.Count == 0 && state.Day == day) return state;
             return state with { Day = day, Fired = fired.Concat(crossed).Order().ToArray() };
+        });
+        return crossed;
+    }
+
+    /// <summary>
+    /// The weekly thresholds <paramref name="percent"/> newly crosses in the week that began on
+    /// Monday <paramref name="monday"/>, ascending. Each fires once per week; Monday starts a clean
+    /// slate, and a reading that drops back does not re-arm a threshold before then. Persists
+    /// before returning.
+    /// </summary>
+    public IReadOnlyList<int> CrossedWeekly(int percent, DateOnly monday)
+    {
+        var week = WebhookStateStore.WeekOf(monday);
+        IReadOnlyList<int> crossed = Array.Empty<int>();
+
+        _store.Update(state =>
+        {
+            var fired = state.Week == week ? state.WeeklyFired ?? Array.Empty<int>() : Array.Empty<int>();
+            crossed = WebhookConfig.WeeklyThresholds.Where(t => percent >= t && !fired.Contains(t)).Order().ToArray();
+            if (crossed.Count == 0 && state.Week == week) return state;
+            return state with { Week = week, WeeklyFired = fired.Concat(crossed).Order().ToArray() };
         });
         return crossed;
     }

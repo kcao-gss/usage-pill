@@ -11,8 +11,71 @@ namespace UsagePill.Status;
 /// <summary>Spend figures for the status output. Today's pair is only known for a spend-only account.</summary>
 public sealed record StatusSpend(decimal? Today, decimal? TodayShare, decimal MonthUsed, decimal MonthLimit, string Currency);
 
+/// <summary>Where a number came from: straight from the Enterprise usage endpoint, or computed by the pill.</summary>
+public static class StatusSource
+{
+    public const string Endpoint = "endpoint";
+    public const string Derived = "derived";
+}
+
+/// <summary>
+/// The derived weekly budget (see <see cref="WeeklyBudget"/>). Every number in it is computed by
+/// the pill, so <see cref="Source"/> is always <see cref="StatusSource.Derived"/>: it is not an
+/// official limit. Times are America/Chicago.
+/// </summary>
+public sealed record StatusWeekly(
+    int Percent,
+    decimal Used,
+    decimal Limit,
+    decimal CarriedOver,
+    DateTimeOffset WeekStart,
+    DateTimeOffset WeekEnd,
+    DateTimeOffset ResetsAt,
+    string Source)
+{
+    public static StatusWeekly From(WeeklyBudget week) => new(
+        week.WholePercent,
+        Math.Round(week.Used, 2),
+        Math.Round(week.Limit, 2),
+        Math.Round(week.CarriedOver, 2),
+        week.Start,
+        week.End,
+        week.ResetsAt,
+        StatusSource.Derived);
+}
+
+/// <summary>Per-field source labels for the numbers beside them. A field that is absent has no value.</summary>
+public sealed record StatusSpendSources(string? Today, string? TodayShare, string MonthUsed, string MonthLimit);
+
+public sealed record StatusSources(string HeadlinePercent, string? ResetsAt, string CapturedAt, StatusSpendSources? Spend)
+{
+    /// <summary>
+    /// A session percent and its reset time come straight from the endpoint. A spend-only account's
+    /// headline (today's pace), its reset (the cap's month end) and today's pair are computed by
+    /// the pill. The month's used and limit are the endpoint's own spend totals. The capture time
+    /// is the pill's clock.
+    /// </summary>
+    public static StatusSources For(StatusData data) => new(
+        data.Kind == StatusData.SessionKind ? StatusSource.Endpoint : StatusSource.Derived,
+        data.ResetsAt is null ? null : data.Kind == StatusData.SessionKind ? StatusSource.Endpoint : StatusSource.Derived,
+        StatusSource.Derived,
+        data.Spend is { } spend
+            ? new StatusSpendSources(
+                spend.Today is null ? null : StatusSource.Derived,
+                spend.TodayShare is null ? null : StatusSource.Derived,
+                StatusSource.Endpoint,
+                StatusSource.Endpoint)
+            : null);
+}
+
 /// <summary>What one usage reading says, before it is compared with any threshold.</summary>
-public sealed record StatusData(int Percent, string Kind, StatusSpend? Spend, DateTimeOffset? ResetsAt, DateTimeOffset CapturedAt)
+public sealed record StatusData(
+    int Percent,
+    string Kind,
+    StatusSpend? Spend,
+    DateTimeOffset? ResetsAt,
+    DateTimeOffset CapturedAt,
+    StatusWeekly? Weekly = null)
 {
     public const string SessionKind = "session";
     public const string SpendTodayKind = "spend_today";
@@ -31,7 +94,13 @@ public sealed record StatusData(int Percent, string Kind, StatusSpend? Spend, Da
             ? new StatusSpend(Cents(budget?.Today.Spent), Cents(budget?.Today.Share), Cents(s.Used), Cents(s.Limit), s.Currency)
             : null;
         var resets = spendOnly ? budget?.ResetsAt : snapshot.Find(LimitKind.Session)?.ResetsAt;
-        return new StatusData(percent, spendOnly ? SpendTodayKind : SessionKind, spend, resets, snapshot.CapturedAt);
+        return new StatusData(
+            percent,
+            spendOnly ? SpendTodayKind : SessionKind,
+            spend,
+            resets,
+            snapshot.CapturedAt,
+            budget is null ? null : StatusWeekly.From(budget.Weekly));
     }
 }
 
@@ -85,9 +154,13 @@ public sealed record StatusReport(
             data?.ResetsAt is { } r ? Stamp(r, zone) : null,
             data is null ? null : Stamp(data.CapturedAt, zone),
             data?.Spend,
+            data?.Weekly is { } w
+                ? new WeeklyJson(w.Percent, w.Used, w.Limit, w.CarriedOver, Stamp(w.WeekStart, WeeklyBudget.Zone), Stamp(w.WeekEnd, WeeklyBudget.Zone), Stamp(w.ResetsAt, WeeklyBudget.Zone), w.Source)
+                : null,
             Thresholds,
             CrossedToday,
             FiredToday,
+            data is null ? null : StatusSources.For(data),
             Error), JsonOptions);
     }
 
@@ -112,6 +185,14 @@ public sealed record StatusReport(
             text.Append("Spend this month: ").Append(Money(spend.MonthUsed)).Append(" of ").Append(Money(spend.MonthLimit)).Append(' ').Append(spend.Currency).Append('\n');
         }
 
+        if (data.Weekly is { } week)
+        {
+            var currency = data.Spend?.Currency ?? "";
+            text.Append("Weekly (").Append(week.Source).Append("): ").Append(week.Percent.ToString(CultureInfo.InvariantCulture)).Append("%, ")
+                .Append(Money(week.Used)).Append(" of ").Append(Money(week.Limit)).Append(' ').Append(currency)
+                .Append(", resets ").Append(Stamp(week.ResetsAt, WeeklyBudget.Zone)).Append('\n');
+        }
+
         text.Append("Thresholds ").Append(string.Join(", ", Thresholds)).Append(" crossed today: ")
             .Append(CrossedToday.Count == 0 ? "none" : string.Join(", ", CrossedToday)).Append('\n');
         return text.ToString();
@@ -130,8 +211,12 @@ public sealed record StatusReport(
         string? ResetsAt,
         string? CapturedAt,
         StatusSpend? Spend,
+        WeeklyJson? Weekly,
         IReadOnlyList<int> Thresholds,
         IReadOnlyList<int> CrossedToday,
         IReadOnlyList<int> FiredToday,
+        StatusSources? Sources,
         string? Error);
+
+    private sealed record WeeklyJson(int Percent, decimal Used, decimal Limit, decimal CarriedOver, string WeekStart, string WeekEnd, string ResetsAt, string Source);
 }
