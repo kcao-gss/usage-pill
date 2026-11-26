@@ -67,23 +67,25 @@ public class StatusTests : IDisposable
     }
 
     [Fact]
-    public async Task ASpendOnlyAccountGetsADerivedWeeklyBlockInChicagoTime()
+    public async Task ASpendOnlyAccountGetsTheRingsWeekBlockInTheStatusZone()
     {
         var report = await Service(_ => Task.FromResult(SpendOnly(30m, 100m))).RunAsync(true, default);
 
-        // November is 30 budget days: $100 x 7 / 30. Nothing spent before the first reading.
+        // Nov 1 is a lone Sunday, so it joins the week of Nov 2: eight days of a $100 cap over 30 days,
+        // $26.67. The first reading lands on Nov 3 and the month opened at 0, so all $30 counts as spent.
         var weekly = report.Data!.Weekly!;
-        Assert.Equal(23.33m, weekly.Limit);
-        Assert.Equal(0m, weekly.Used);
-        Assert.Equal(0, weekly.Percent);
+        Assert.Equal(26.67m, weekly.Limit);
+        Assert.Equal(30m, weekly.Used);
+        Assert.Equal(112, weekly.Percent);
         Assert.Equal(StatusSource.Derived, weekly.Source);
 
         using var json = JsonDocument.Parse(report.ToJson(Zone));
         var block = json.RootElement.GetProperty("weekly");
-        Assert.Equal("2026-11-02T00:00:00-06:00", block.GetProperty("week_start").GetString());
-        Assert.Equal("2026-11-08T23:59:00-06:00", block.GetProperty("week_end").GetString());
-        Assert.Equal("2026-11-09T00:00:00-06:00", block.GetProperty("resets_at").GetString());
+        Assert.Equal("2026-11-01T00:00:00+00:00", block.GetProperty("week_start").GetString());
+        Assert.Equal("2026-11-08T23:59:00+00:00", block.GetProperty("week_end").GetString());
+        Assert.Equal("2026-11-09T00:00:00+00:00", block.GetProperty("resets_at").GetString());
         Assert.Equal("derived", block.GetProperty("source").GetString());
+        Assert.False(block.TryGetProperty("carried_over", out _));
     }
 
     [Fact]
@@ -116,9 +118,10 @@ public class StatusTests : IDisposable
     }
 
     [Fact]
-    public async Task TheExitCodeStaysOnTheDailyHeadlineWhateverTheWeeklyReads()
+    public async Task TheWeekBlockIsTheNumberTheRingShowsAndTheExitCodeStaysOnTheDailyHeadline()
     {
-        // $30 went in on Nov 2 against a weekly limit of 23.33, so the week reads 128. Today spent nothing.
+        // $30 went in on Nov 2 out of $100. The week's share is the whole $100 spread over 30 days for
+        // 8 days: 26.67, so the week reads 112 as the ring does. Today spent nothing.
         var monthStart = new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
         var ledger = SpendLedger.Empty
             .Record(new SpendInfo(0m, 100m, "USD", Severity.Normal), monthStart, new DateOnly(2026, 11, 1))
@@ -127,7 +130,9 @@ public class StatusTests : IDisposable
 
         var report = await Service(_ => Task.FromResult(SpendOnly(30m, 100m))).RunAsync(true, default);
 
-        Assert.Equal(128, report.Data!.Weekly!.Percent);
+        Assert.Equal(112, report.Data!.Weekly!.Percent);
+        Assert.Equal(30m, report.Data.Weekly.Used);
+        Assert.Equal(26.67m, report.Data.Weekly.Limit);
         Assert.Equal(0, report.Data.Percent);
         Assert.Equal(0, report.ExitCode);
     }

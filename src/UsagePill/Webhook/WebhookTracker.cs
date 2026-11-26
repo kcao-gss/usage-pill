@@ -21,7 +21,7 @@ public static class WebhookWindow
 
 /// <summary>
 /// Which thresholds have fired, and on which local day, plus the last post's outcome. The weekly
-/// pair is the same for the America/Chicago week named by its Monday date. A state file from before
+/// pair is the same for the pill's "This week" week, named by its first day's date. A state file from before
 /// the weekly window existed has neither, which reads as nothing fired this week.
 /// </summary>
 public sealed record WebhookState(
@@ -107,15 +107,15 @@ public sealed class WebhookStateStore
         return state.Day == DayOf(now, zone) ? state.Fired : Array.Empty<int>();
     }
 
-    /// <summary>The weekly thresholds already fired in the week that began on Monday <paramref name="monday"/>.</summary>
-    public IReadOnlyList<int> WeeklyFiredIn(DateOnly monday)
+    /// <summary>The weekly thresholds already fired in the week whose first day is <paramref name="firstDay"/>.</summary>
+    public IReadOnlyList<int> WeeklyFiredIn(DateOnly firstDay)
     {
         var state = Load();
-        return state.Week == WeekOf(monday) ? state.WeeklyFired ?? Array.Empty<int>() : Array.Empty<int>();
+        return state.Week == WeekOf(firstDay) ? state.WeeklyFired ?? Array.Empty<int>() : Array.Empty<int>();
     }
 
-    /// <summary>The week, as the state file records it: its Monday's date.</summary>
-    public static string WeekOf(DateOnly monday) => monday.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    /// <summary>The week, as the state file records it: its first day's date.</summary>
+    public static string WeekOf(DateOnly firstDay) => firstDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }
 
 /// <summary>
@@ -153,14 +153,14 @@ public sealed class WebhookTracker
     }
 
     /// <summary>
-    /// The weekly thresholds <paramref name="percent"/> newly crosses in the week that began on
-    /// Monday <paramref name="monday"/>, ascending. Each fires once per week; Monday starts a clean
+    /// The weekly thresholds <paramref name="percent"/> newly crosses in the week whose first day is
+    /// <paramref name="firstDay"/>, ascending. Each fires once per week; the next week starts a clean
     /// slate, and a reading that drops back does not re-arm a threshold before then. Persists
     /// before returning.
     /// </summary>
-    public IReadOnlyList<int> CrossedWeekly(int percent, DateOnly monday)
+    public IReadOnlyList<int> CrossedWeekly(int percent, DateOnly firstDay)
     {
-        var week = WebhookStateStore.WeekOf(monday);
+        var week = WebhookStateStore.WeekOf(firstDay);
         IReadOnlyList<int> crossed = Array.Empty<int>();
 
         _store.Update(state =>

@@ -19,28 +19,28 @@ public static class StatusSource
 }
 
 /// <summary>
-/// The derived weekly budget (see <see cref="WeeklyBudget"/>). Every number in it is computed by
-/// the pill, so <see cref="Source"/> is always <see cref="StatusSource.Derived"/>: it is not an
-/// official limit. Times are America/Chicago.
+/// The week, exactly as the pill's "This week" ring shows it (see <see cref="SpendBudget.Week"/>):
+/// its whole percent, the spend since the week began and the share it is measured against. Every
+/// number in it is computed by the pill, so <see cref="Source"/> is always
+/// <see cref="StatusSource.Derived"/>: it is not an official limit. The week runs on the pill's local
+/// calendar, and a short week at either end of the month joins its neighbour.
 /// </summary>
 public sealed record StatusWeekly(
     int Percent,
     decimal Used,
     decimal Limit,
-    decimal CarriedOver,
     DateTimeOffset WeekStart,
     DateTimeOffset WeekEnd,
     DateTimeOffset ResetsAt,
     string Source)
 {
-    public static StatusWeekly From(WeeklyBudget week) => new(
-        week.WholePercent,
-        Math.Round(week.Used, 2),
-        Math.Round(week.Limit, 2),
-        Math.Round(week.CarriedOver, 2),
-        week.Start,
-        week.End,
-        week.ResetsAt,
+    public static StatusWeekly From(SpendBudget budget) => new(
+        LimitDisplay.WeekPercent(budget)!.Value,
+        Math.Round(budget.Week.Spent, 2),
+        Math.Round(budget.Week.Share, 2),
+        budget.WeekSpan.Start,
+        budget.WeekSpan.End.AddMinutes(-1),
+        budget.WeekSpan.End,
         StatusSource.Derived);
 }
 
@@ -100,7 +100,7 @@ public sealed record StatusData(
             spend,
             resets,
             snapshot.CapturedAt,
-            budget is null ? null : StatusWeekly.From(budget.Weekly));
+            budget is null ? null : StatusWeekly.From(budget));
     }
 }
 
@@ -155,7 +155,7 @@ public sealed record StatusReport(
             data is null ? null : Stamp(data.CapturedAt, zone),
             data?.Spend,
             data?.Weekly is { } w
-                ? new WeeklyJson(w.Percent, w.Used, w.Limit, w.CarriedOver, Stamp(w.WeekStart, WeeklyBudget.Zone), Stamp(w.WeekEnd, WeeklyBudget.Zone), Stamp(w.ResetsAt, WeeklyBudget.Zone), w.Source)
+                ? new WeeklyJson(w.Percent, w.Used, w.Limit, Stamp(w.WeekStart, zone), Stamp(w.WeekEnd, zone), Stamp(w.ResetsAt, zone), w.Source)
                 : null,
             Thresholds,
             CrossedToday,
@@ -190,7 +190,7 @@ public sealed record StatusReport(
             var currency = data.Spend?.Currency ?? "";
             text.Append("Weekly (").Append(week.Source).Append("): ").Append(week.Percent.ToString(CultureInfo.InvariantCulture)).Append("%, ")
                 .Append(Money(week.Used)).Append(" of ").Append(Money(week.Limit)).Append(' ').Append(currency)
-                .Append(", resets ").Append(Stamp(week.ResetsAt, WeeklyBudget.Zone)).Append('\n');
+                .Append(", resets ").Append(Stamp(week.ResetsAt, zone)).Append('\n');
         }
 
         text.Append("Thresholds ").Append(string.Join(", ", Thresholds)).Append(" crossed today: ")
@@ -218,5 +218,5 @@ public sealed record StatusReport(
         StatusSources? Sources,
         string? Error);
 
-    private sealed record WeeklyJson(int Percent, decimal Used, decimal Limit, decimal CarriedOver, string WeekStart, string WeekEnd, string ResetsAt, string Source);
+    private sealed record WeeklyJson(int Percent, decimal Used, decimal Limit, string WeekStart, string WeekEnd, string ResetsAt, string Source);
 }

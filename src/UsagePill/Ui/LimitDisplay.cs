@@ -69,12 +69,18 @@ public static class LimitDisplay
             RingId.Session => Limit(snapshot, LimitKind.Session),
             RingId.WeeklyAll => Limit(snapshot, LimitKind.WeeklyAll),
             RingId.WeeklyScoped => Limit(snapshot, LimitKind.WeeklyScoped),
-            RingId.SpendToday => budget is { } today ? new RingReading(today.Today.Percent, Severity.Normal, IsPace: true) : null,
-            RingId.SpendWeek => budget is { } week ? new RingReading(week.Week.Percent, Severity.Normal, IsPace: true) : null,
+            RingId.SpendToday => budget is { } today ? PaceReading(today.Today) : null,
+            RingId.SpendWeek => budget is { } week ? PaceReading(week.Week) : null,
             RingId.SpendMonth => snapshot.Spend is { } spend ? new RingReading(spend.Percent, spend.ApiSeverity, IsPace: false) : null,
             _ => throw new ArgumentOutOfRangeException(nameof(ring), ring, null),
         };
     }
+
+    private static RingReading PaceReading(SpendPace pace) => new(pace.Percent, Severity.Normal, IsPace: true);
+
+    /// <summary>The whole number the "This week" ring displays, or null for an account with no spend budget. The webhook's weekly pushes and the status CLI use this exact number.</summary>
+    public static int? WeekPercent(SpendBudget? budget) =>
+        budget is null ? null : int.Parse(PaceReading(budget.Week).Text, System.Globalization.CultureInfo.InvariantCulture);
 
     private static RingReading? Limit(UsageSnapshot snapshot, LimitKind kind) =>
         snapshot.Find(kind) is { } limit ? new RingReading(limit.Percent, limit.ApiSeverity, IsPace: false) : null;

@@ -301,8 +301,13 @@ says which fields the environment is overriding, without showing the values. Val
 Each crossing sends `Authorization: Bearer <key>` and this body:
 
 ```json
-{"usage_percent": 83, "threshold": 80, "timestamp": "2026-11-03T11:48:00-06:00", "source": "usage-pill", "window": "daily"}
+{"usage_percent": 83, "threshold": 80, "timestamp": "2026-11-03T11:48:00-06:00", "source": "usage-pill", "window": "daily", "spent": 51.40, "limit": 62.33, "currency": "USD"}
 ```
+
+A spend-only account's push also carries `spent` and `limit`, the money behind `usage_percent`
+(spent in the window over its share), and `currency`, so a receiver sees $51.40 of $62.33 and not
+only a percent. A session account's percent is not a share of money, so its push has none of the
+three.
 
 Each daily threshold fires once per local day. What has fired, and the last post's result, are kept in
 `%APPDATA%\usage-pill\webhook-state.json`, so a restart does not refire. A network error or
@@ -315,15 +320,17 @@ URL and key are never logged.
 
 ### Weekly pushes
 
-A spend-only account's weekly budget (see **Weekly budget** below) also pushes, at 50, 80 and 100
-percent of the week, with `"window": "weekly"` and `usage_percent` the week's percent:
+A spend-only account's week also pushes, at 50, 80 and 100 percent, with `"window": "weekly"`.
+`usage_percent` is the number the pill's **This week** ring shows, and `spent` and `limit` are the
+ring's own spend and share:
 
 ```json
-{"usage_percent": 52, "threshold": 50, "timestamp": "2026-11-06T11:48:00-06:00", "source": "usage-pill", "window": "weekly"}
+{"usage_percent": 44, "threshold": 50, "timestamp": "2026-11-26T12:24:20-06:00", "source": "usage-pill", "window": "weekly", "spent": 234.19, "limit": 530.30, "currency": "USD"}
 ```
 
 The weekly thresholds are fixed and are not part of `webhook.json`. Each fires once per week and
-all re-arm on Monday 00:00 America/Chicago. Every other push carries `"window": "daily"`.
+all re-arm when the next week begins (Monday 00:00 local time). Every other push carries
+`"window": "daily"`.
 
 ## Status CLI
 
@@ -359,28 +366,23 @@ error text.
 A spend-only account also gets a `weekly` object and a `sources` object:
 
 ```json
-"weekly":{"percent":50,"used":117.92,"limit":233.33,"carried_over":52.98,"week_start":"2026-11-02T00:00:00-06:00","week_end":"2026-11-08T23:59:00-06:00","resets_at":"2026-11-09T00:00:00-06:00","source":"derived"}
+"weekly":{"percent":44,"used":234.19,"limit":530.30,"week_start":"2026-11-23T00:00:00-06:00","week_end":"2026-11-30T17:59:00-06:00","resets_at":"2026-11-30T18:00:00-06:00","source":"derived"}
 ```
 
 The usage endpoint reports a monthly spend cap only: no weekly limit, no `seven_day` window and no
-daily cap. So the weekly budget is **derived by the pill, not an official limit**. The week is the
-calendar week Monday 00:00 to Sunday 23:59 in America/Chicago, never a rolling 7 days. Its
-`limit` is the monthly cap pro rata for the week's time inside the cap's month (a full week is
-cap x 7 / days in the month) and `used` is the spend since Monday 00:00 from the pill's own
-ledger. A day that spends less than its share passes the rest forward to the later days of the
-week; `carried_over` is that amount so far (negative when earlier days overspent). Everything,
-the limit and the carry-over alike, starts fresh every Monday 00:00 Chicago: unused budget does not
-carry into the next week. `percent` is not capped at 100. It never changes the exit code, which
-stays on the daily headline.
+daily cap. So the week is **derived by the pill, not an official limit**, and it is the pill's
+**This week** ring, read by the pill, the webhook's weekly pushes and this object alike: there is
+one definition of the week. The week runs Monday to Sunday in local time, and a short week at
+either end of the month joins its neighbour. `used` is the spend since the week began from the
+pill's own ledger. `limit` is what was left of the cap when the week began, spread evenly over the
+days left in the month, for the days in the week. A quiet day therefore raises the later shares, and
+the last week of a month can be longer than 7 days and so has a bigger limit. `percent` is
+not capped at 100. It never changes the exit code, which stays on the daily headline.
 
 `sources` labels each number: `endpoint` (straight from the usage endpoint) or `derived`
 (computed by the pill). `month_used` and `month_limit` are `endpoint`; a session account's
 `headline_percent` and `resets_at` are `endpoint` too; everything else is `derived`, and so is the
 whole `weekly` object (`"source": "derived"`).
-
-The pill's **This week** ring is a separate figure with its own rules (Monday to Sunday in local
-time, a short week at either end of the month joins its neighbour, and the share rolls forward from
-earlier weeks). It is not the `weekly` object.
 
 From an agent on Windows, call the exe by path (it sits next to `UsagePill.exe`), for example in
 PowerShell:

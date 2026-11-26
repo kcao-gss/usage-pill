@@ -1,4 +1,5 @@
 using UsagePill.Pacing;
+using UsagePill.Ui;
 
 namespace UsagePill.Webhook;
 
@@ -34,31 +35,40 @@ public sealed class WebhookNotifier
 
     /// <summary>
     /// Call on the UI thread with the number the pill shows (null when it shows no data) and, for a
-    /// spend-only account, the weekly budget. Posts every newly crossed daily threshold with
-    /// window "daily" and every newly crossed weekly threshold (50, 80, 100) with window "weekly".
+    /// spend-only account, its spend budget. Posts every newly crossed daily threshold with window
+    /// "daily" and every newly crossed weekly threshold (50, 80, 100) with window "weekly". The
+    /// weekly percent is the "This week" ring's own number and its money is the ring's own spent and
+    /// share, so a push never describes a different week than the pill shows. A spend-only push
+    /// also carries the spent and limit behind its percent.
     /// </summary>
-    public Task? Observe(int? percent, WeeklyBudget? weekly = null)
+    public Task? Observe(int? percent, SpendBudget? budget = null)
     {
         if (_active is not { } active) return null;
 
         var now = _time.GetLocalNow();
-        var posts = new List<(int Percent, int Threshold, string Window)>();
+        var posts = new List<(int Percent, int Threshold, string Window, SpendPace? Pace)>();
         if (percent is { } shown)
         {
-            posts.AddRange(active.Tracker.Crossed(shown, now).Select(t => (shown, t, WebhookWindow.Daily)));
+            posts.AddRange(active.Tracker.Crossed(shown, now).Select(t => (shown, t, WebhookWindow.Daily, budget?.Today)));
         }
-        if (weekly is not null)
+        if (budget is not null && LimitDisplay.WeekPercent(budget) is { } week)
         {
-            var week = weekly.WholePercent;
-            posts.AddRange(active.Tracker.CrossedWeekly(week, weekly.Monday).Select(t => (week, t, WebhookWindow.Weekly)));
+            posts.AddRange(active.Tracker.CrossedWeekly(week, budget.WeekFirstDay).Select(t => (week, t, WebhookWindow.Weekly, (SpendPace?)budget.Week)));
         }
         if (posts.Count == 0) return null;
 
+        var currency = budget?.Spend.Currency;
         return Task.Run(async () =>
         {
-            foreach (var (shownPercent, threshold, window) in posts)
+            foreach (var (shownPercent, threshold, window, pace) in posts)
             {
-                var result = await _client.PostAsync(active.Config, new WebhookPayload(shownPercent, threshold, WebhookPayload.Stamp(now), Window: window)).ConfigureAwait(false);
+                var payload = new WebhookPayload(shownPercent, threshold, WebhookPayload.Stamp(now), Window: window)
+                {
+                    Spent = pace is null ? null : Math.Round(pace.Spent, 2),
+                    Limit = pace is null ? null : Math.Round(pace.Share, 2),
+                    Currency = pace is null ? null : currency,
+                };
+                var result = await _client.PostAsync(active.Config, payload).ConfigureAwait(false);
                 Record(now, threshold, result, test: false, window);
             }
         });

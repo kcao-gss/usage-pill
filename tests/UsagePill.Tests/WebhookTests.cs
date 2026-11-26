@@ -2,6 +2,9 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
+using UsagePill.Core;
+using UsagePill.Pacing;
+using UsagePill.Ui;
 using UsagePill.Webhook;
 
 namespace UsagePill.Tests;
@@ -266,28 +269,102 @@ public class WebhookTests : IDisposable
         Assert.Equal(new[] { 80 }, store.Load().Fired);
     }
 
-    [Fact]
-    public async Task NotifierPostsWeeklyCrossingsWithWindowWeeklyAndDailyOnesWithWindowDaily()
+    private static readonly TimeZoneInfo Central = TimeZoneInfo.FindSystemTimeZoneById("Central Standard Time");
+
+    private static DateTimeOffset Cst(int month, int day, int hour, int minute = 0) => new(2026, month, day, hour, minute, 0, TimeSpan.FromHours(-6));
+
+    /// <summary>Feeds readings into a ledger the way SpendTracker does, then computes the spend budget at the last one.</summary>
+    private static SpendBudget Budget(params (DateTimeOffset At, decimal Used)[] readings)
     {
-        var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        var ledger = SpendLedger.Empty;
+        SpendMonth month = null!;
+        var today = 0;
+        foreach (var (at, used) in readings)
+        {
+            month = SpendMonth.Containing(at, Central);
+            today = month.IndexOf(at);
+            ledger = ledger.Record(new SpendInfo(used, 1000m, "USD", Severity.Normal), month.Span.Start, month.Days[today].Date);
+        }
+        return SpendBudget.Compute(new SpendInfo(readings[^1].Used, 1000m, "USD", Severity.Normal), ledger, month, today);
+    }
+
+    /// <summary>Thursday Nov 26 12:24 CT, the reading that sent the false weekly 100: $469.70 when the week began, $234.19 spent since.</summary>
+    private static SpendBudget IncidentBudget() => Budget(
+        (Cst(11, 22, 22), 469.70m), (Cst(11, 25, 22), 688.37m), (Cst(11, 26, 12, 24), 703.89m));
+
+    private WebhookNotifier Notifier(StubHandler handler, string? statePath = null)
+    {
         var (client, _, _) = ClientFor(handler);
-        var notifier = new WebhookNotifier(Config, new WebhookStateStore(StatePath), client, TimeProvider.System, Utc);
-        var week = new UsagePill.Pacing.WeeklyBudget(
-            Used: 200m, Limit: 233.33m, CarriedOver: 0m, Week1,
-            new DateTimeOffset(2026, 11, 2, 0, 0, 0, TimeSpan.FromHours(-6)),
-            new DateTimeOffset(2026, 11, 9, 0, 0, 0, TimeSpan.FromHours(-6)));
+        return new WebhookNotifier(Config, new WebhookStateStore(statePath ?? StatePath), client, TimeProvider.System, Utc);
+    }
 
-        await notifier.Observe(85, week)!;
+    private static JsonElement[] Posted(StubHandler handler) => handler.Calls.Select(c => JsonDocument.Parse(c.Body).RootElement.Clone()).ToArray();
 
-        var posts = handler.Calls
-            .Select(c => JsonDocument.Parse(c.Body).RootElement)
-            .Select(e => (e.GetProperty("window").GetString()!, e.GetProperty("threshold").GetInt32(), e.GetProperty("usage_percent").GetInt32()))
-            .ToArray();
-        Assert.Equal(new[] { ("daily", 80, 85), ("weekly", 50, 85), ("weekly", 80, 85) }, posts);
+    [Fact]
+    public void TheWeekThatSentAFalseHundredReadsFortyFourOnTheRingAndFiresNothingWeekly()
+    {
+        var budget = IncidentBudget();
 
-        // Nothing new on the next reading, and no weekly push without a weekly budget.
-        Assert.Null(notifier.Observe(86, week));
-        Assert.Null(notifier.Observe(90, null));
+        // The ring's own figures: $234.19 of $530.30, and the webhook reads that same number.
+        Assert.Equal(234.19m, budget.Week.Spent);
+        Assert.Equal(530.30m, Math.Round(budget.Week.Share, 2));
+        Assert.Equal(44, LimitDisplay.WeekPercent(budget));
+
+        var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        var notifier = Notifier(handler);
+        var daily = (int)Math.Floor(budget.Today.Percent);
+
+        Assert.Null(notifier.Observe(daily, budget));
+        Assert.Empty(handler.Calls);
+    }
+
+    [Fact]
+    public async Task ARealWeeklyCrossingFiresOnceWithTheSpentAndLimitBehindThePercent()
+    {
+        // Week of Mon Nov 9: $150 used when it began, $430 by Wednesday noon, over the week's share.
+        var budget = Budget((Cst(11, 8, 22), 150m), (Cst(11, 11, 12), 430m));
+        Assert.True(budget.Week.Percent >= 100);
+
+        var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        var notifier = Notifier(handler);
+
+        await notifier.Observe(null, budget)!;
+
+        var weekly = Posted(handler);
+        Assert.Equal(new[] { 50, 80, 100 }, weekly.Select(e => e.GetProperty("threshold").GetInt32()));
+        Assert.All(weekly, e => Assert.Equal("weekly", e.GetProperty("window").GetString()));
+        var last = weekly[^1];
+        Assert.Equal(LimitDisplay.WeekPercent(budget), last.GetProperty("usage_percent").GetInt32());
+        Assert.Equal(280m, last.GetProperty("spent").GetDecimal());
+        Assert.Equal(Math.Round(budget.Week.Share, 2), last.GetProperty("limit").GetDecimal());
+        Assert.Equal("USD", last.GetProperty("currency").GetString());
+
+        // Each fires once for the week, however many readings follow.
+        Assert.Null(notifier.Observe(null, budget));
+        Assert.Null(notifier.Observe(null, budget));
+    }
+
+    [Fact]
+    public async Task ADailyPushCarriesTodaysSpentAndShareAndASessionPushCarriesNoMoney()
+    {
+        var budget = Budget((Cst(11, 8, 22), 150m), (Cst(11, 9, 12), 190m));
+        var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        var notifier = Notifier(handler);
+
+        await notifier.Observe(85, budget)!;
+
+        var daily = Posted(handler).Single(e => e.GetProperty("window").GetString() == "daily");
+        Assert.Equal(80, daily.GetProperty("threshold").GetInt32());
+        Assert.Equal(40m, daily.GetProperty("spent").GetDecimal());
+        Assert.Equal(Math.Round(budget.Today.Share, 2), daily.GetProperty("limit").GetDecimal());
+
+        // A session account has a percent of a limit, not of money: no spent, limit or currency.
+        var sessionHandler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        await Notifier(sessionHandler, Path.Combine(_dir, "session-state.json")).Observe(85)!;
+        var session = Assert.Single(Posted(sessionHandler));
+        Assert.False(session.TryGetProperty("spent", out _));
+        Assert.False(session.TryGetProperty("limit", out _));
+        Assert.False(session.TryGetProperty("currency", out _));
     }
 
     // --- config ---

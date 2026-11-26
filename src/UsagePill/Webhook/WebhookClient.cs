@@ -13,6 +13,23 @@ public sealed record WebhookPayload(
     [property: JsonPropertyName("source")] string Source = "usage-pill",
     [property: JsonPropertyName("window")] string Window = WebhookWindow.Daily)
 {
+    /// <summary>
+    /// The money behind <see cref="UsagePercent"/> for a spend-only account: what was spent in the
+    /// window and the share it is measured against, so a receiver can see 234 of 530 and not only a
+    /// percent. Absent for a session account, whose percent is not a share of money.
+    /// </summary>
+    [JsonPropertyName("spent")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public decimal? Spent { get; init; }
+
+    [JsonPropertyName("limit")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public decimal? Limit { get; init; }
+
+    [JsonPropertyName("currency")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Currency { get; init; }
+
     /// <summary>Present only on a test-send, so a receiver can tell it from a real crossing.</summary>
     [JsonPropertyName("test")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
