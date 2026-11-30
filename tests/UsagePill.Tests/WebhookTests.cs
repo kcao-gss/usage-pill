@@ -195,8 +195,8 @@ public class WebhookTests : IDisposable
 
     // --- weekly ---
 
-    private static readonly DateOnly Week1 = new(2026, 11, 2);
-    private static readonly DateOnly Week2 = new(2026, 11, 9);
+    private static readonly WeekDays Week1 = new(new DateOnly(2026, 11, 2), new DateOnly(2026, 11, 8));
+    private static readonly WeekDays Week2 = new(new DateOnly(2026, 11, 9), new DateOnly(2026, 11, 15));
 
     [Fact]
     public void WeeklyFiresAtFiftyEightyAndHundredOncePerWeekWhateverTheDailyThresholdsAre()
@@ -269,6 +269,39 @@ public class WebhookTests : IDisposable
         Assert.Equal(new[] { 80 }, store.Load().Fired);
     }
 
+    private static readonly WeekDays Nov23To30 = new(new DateOnly(2026, 11, 23), new DateOnly(2026, 11, 30));
+
+    [Theory]
+    [InlineData("2026-11-23")] // the ring's own key
+    [InlineData("2026-11-30")] // the earlier build's calendar Monday, inside the merged week
+    [InlineData("2026-11-26")] // any day inside the week
+    public void AWeekKeyInsideTheRingWeekKeepsItsFiredList(string storedKey)
+    {
+        File.WriteAllText(StatePath, $$"""{ "day": "", "fired": [], "week": "{{storedKey}}", "weeklyFired": [50, 80] }""");
+        var store = new WebhookStateStore(StatePath);
+
+        Assert.Equal(new[] { 50, 80 }, store.WeeklyFiredIn(Nov23To30));
+        var t = new WebhookTracker(new[] { 90 }, store, Utc);
+        Assert.Empty(t.CrossedWeekly(81, Nov23To30));
+        Assert.Equal("2026-11-23", store.Load().Week);
+        Assert.Equal(new[] { 100 }, t.CrossedWeekly(100, Nov23To30));
+    }
+
+    [Theory]
+    [InlineData("2026-11-22")] // the day before the week
+    [InlineData("2026-12-01")] // the day after it
+    [InlineData("")]
+    [InlineData("week of the 23rd")]
+    [InlineData("2026-13-45")]
+    public void AWeekKeyOutsideTheRingWeekOrNotADateIsAnotherWeekAndRearms(string storedKey)
+    {
+        File.WriteAllText(StatePath, $$"""{ "day": "", "fired": [], "week": "{{storedKey}}", "weeklyFired": [50, 80, 100] }""");
+        var store = new WebhookStateStore(StatePath);
+
+        Assert.Empty(store.WeeklyFiredIn(Nov23To30));
+        Assert.Equal(new[] { 50, 80 }, new WebhookTracker(new[] { 90 }, store, Utc).CrossedWeekly(81, Nov23To30));
+    }
+
     private static readonly TimeZoneInfo Central = TimeZoneInfo.FindSystemTimeZoneById("Central Standard Time");
 
     private static DateTimeOffset Cst(int month, int day, int hour, int minute = 0) => new(2026, month, day, hour, minute, 0, TimeSpan.FromHours(-6));
@@ -316,6 +349,67 @@ public class WebhookTests : IDisposable
 
         Assert.Null(notifier.Observe(daily, budget));
         Assert.Empty(handler.Calls);
+    }
+
+    private const string CalendarKeyState = """
+        { "day": "2026-11-30", "fired": [], "week": "2026-11-30", "weeklyFired": [50, 80] }
+        """;
+
+    /// <summary>Mon Nov 30 09:25 CT: the first Monday-calendar key meets the ring's merged Nov 23-30 week at 81%.</summary>
+    private static SpendBudget MergedWeekAt81() => Budget((Cst(11, 22, 22), 469.70m), (Cst(11, 30, 9, 25), 899.90m));
+
+    [Fact]
+    public void TheMergedWeekIsNov23ToNov30AndReadsEightyOne()
+    {
+        var budget = MergedWeekAt81();
+        Assert.Equal(new WeekDays(new DateOnly(2026, 11, 23), new DateOnly(2026, 11, 30)), new WeekDays(budget.WeekFirstDay, budget.WeekLastDay));
+        Assert.Equal(430.20m, budget.Week.Spent);
+        Assert.Equal(530.30m, Math.Round(budget.Week.Share, 2));
+        Assert.Equal(81, LimitDisplay.WeekPercent(budget));
+    }
+
+    [Fact]
+    public void AnUpgradeFromTheCalendarMondayKeyFiresNothingAlreadySent()
+    {
+        // weekly.1 rolled its state to the calendar Monday (2026-11-30) at midnight; weekly.2 names the
+        // same week by the ring's first day (2026-11-23). Both 50 and 80 were already sent.
+        File.WriteAllText(StatePath, CalendarKeyState);
+        var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+
+        Assert.Null(Notifier(handler).Observe(null, MergedWeekAt81()));
+
+        Assert.Empty(handler.Calls);
+        var state = new WebhookStateStore(StatePath).Load();
+        Assert.Equal("2026-11-23", state.Week);
+        Assert.Equal(new[] { 50, 80 }, state.WeeklyFired);
+    }
+
+    [Fact]
+    public async Task AnUpgradeKeepsTheFiredListSoOnlyAGenuinelyNewCrossingFires()
+    {
+        File.WriteAllText(StatePath, """
+            { "day": "2026-11-30", "fired": [], "week": "2026-11-30", "weeklyFired": [50] }
+            """);
+        var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+
+        await Notifier(handler).Observe(null, MergedWeekAt81())!;
+
+        // 50 was sent under the old key and is not repeated; 80 was not, and 81% has crossed it.
+        Assert.Equal(new[] { 80 }, Posted(handler).Select(e => e.GetProperty("threshold").GetInt32()));
+        Assert.Equal(new[] { 50, 80 }, new WebhookStateStore(StatePath).Load().WeeklyFired);
+    }
+
+    [Fact]
+    public async Task AKeyFromAnEarlierWeekStillRearmsEverythingForTheNewWeek()
+    {
+        File.WriteAllText(StatePath, """
+            { "day": "2026-11-30", "fired": [], "week": "2026-11-16", "weeklyFired": [50, 80, 100] }
+            """);
+        var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+
+        await Notifier(handler).Observe(null, MergedWeekAt81())!;
+
+        Assert.Equal(new[] { 50, 80 }, Posted(handler).Select(e => e.GetProperty("threshold").GetInt32()));
     }
 
     [Fact]

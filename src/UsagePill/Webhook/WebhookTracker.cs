@@ -20,6 +20,24 @@ public static class WebhookWindow
 }
 
 /// <summary>
+/// The days of the pill's "This week" week, first to last inclusive. The state file names a week by
+/// its first day (<see cref="Key"/>). The earlier build named it by the calendar Monday instead, and
+/// the two differ whenever the short-week merge makes the ring's week start earlier than that
+/// Monday (Nov 23-30 against a Monday of Nov 30). <see cref="Covers"/> treats any key that is a day
+/// inside the week as this week, so an upgrade or a key-format change cannot refire what was already sent.
+/// </summary>
+public readonly record struct WeekDays(DateOnly First, DateOnly Last)
+{
+    /// <summary>The state file's name for the week: its first day's date.</summary>
+    public string Key => First.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    /// <summary>True for a stored key that is a valid date from <see cref="First"/> to <see cref="Last"/>. An empty, unparseable or out-of-range key is some other week.</summary>
+    public bool Covers(string key) =>
+        DateOnly.TryParseExact(key, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+        && day >= First && day <= Last;
+}
+
+/// <summary>
 /// Which thresholds have fired, and on which local day, plus the last post's outcome. The weekly
 /// pair is the same for the pill's "This week" week, named by its first day's date. A state file from before
 /// the weekly window existed has neither, which reads as nothing fired this week.
@@ -107,15 +125,12 @@ public sealed class WebhookStateStore
         return state.Day == DayOf(now, zone) ? state.Fired : Array.Empty<int>();
     }
 
-    /// <summary>The weekly thresholds already fired in the week whose first day is <paramref name="firstDay"/>.</summary>
-    public IReadOnlyList<int> WeeklyFiredIn(DateOnly firstDay)
+    /// <summary>The weekly thresholds already fired in <paramref name="week"/>, under its own key or an older key that falls inside it.</summary>
+    public IReadOnlyList<int> WeeklyFiredIn(WeekDays week)
     {
         var state = Load();
-        return state.Week == WeekOf(firstDay) ? state.WeeklyFired ?? Array.Empty<int>() : Array.Empty<int>();
+        return week.Covers(state.Week) ? state.WeeklyFired ?? Array.Empty<int>() : Array.Empty<int>();
     }
-
-    /// <summary>The week, as the state file records it: its first day's date.</summary>
-    public static string WeekOf(DateOnly firstDay) => firstDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }
 
 /// <summary>
@@ -153,22 +168,22 @@ public sealed class WebhookTracker
     }
 
     /// <summary>
-    /// The weekly thresholds <paramref name="percent"/> newly crosses in the week whose first day is
-    /// <paramref name="firstDay"/>, ascending. Each fires once per week; the next week starts a clean
-    /// slate, and a reading that drops back does not re-arm a threshold before then. Persists
-    /// before returning.
+    /// The weekly thresholds <paramref name="percent"/> newly crosses in <paramref name="week"/>,
+    /// ascending. Each fires once per week; the next week starts a clean slate, and a reading that
+    /// drops back does not re-arm a threshold before then. A stored week key that falls inside
+    /// <paramref name="week"/> is the same week under an older name (see <see cref="WeekDays.Covers"/>),
+    /// so its fired list carries over and the key is rewritten to the current one. Persists before returning.
     /// </summary>
-    public IReadOnlyList<int> CrossedWeekly(int percent, DateOnly firstDay)
+    public IReadOnlyList<int> CrossedWeekly(int percent, WeekDays week)
     {
-        var week = WebhookStateStore.WeekOf(firstDay);
         IReadOnlyList<int> crossed = Array.Empty<int>();
 
         _store.Update(state =>
         {
-            var fired = state.Week == week ? state.WeeklyFired ?? Array.Empty<int>() : Array.Empty<int>();
+            var fired = week.Covers(state.Week) ? state.WeeklyFired ?? Array.Empty<int>() : Array.Empty<int>();
             crossed = WebhookConfig.WeeklyThresholds.Where(t => percent >= t && !fired.Contains(t)).Order().ToArray();
-            if (crossed.Count == 0 && state.Week == week) return state;
-            return state with { Week = week, WeeklyFired = fired.Concat(crossed).Order().ToArray() };
+            if (crossed.Count == 0 && state.Week == week.Key) return state;
+            return state with { Week = week.Key, WeeklyFired = fired.Concat(crossed).Order().ToArray() };
         });
         return crossed;
     }

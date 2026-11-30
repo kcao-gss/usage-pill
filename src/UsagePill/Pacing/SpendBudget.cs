@@ -36,6 +36,9 @@ public sealed record SpendBudget(
     decimal EvenSplit,
     IReadOnlyList<SpendDayBar> Days)
 {
+    /// <summary>The last day of <see cref="Week"/>. <see cref="WeekSpan"/> ends at the next midnight, so a tick before it is still that day.</summary>
+    public DateOnly WeekLastDay => DateOnly.FromDateTime(WeekSpan.End.AddTicks(-1).DateTime);
+
     /// <summary><paramref name="ledger"/> must already hold <paramref name="spend"/>, recorded on day <paramref name="today"/>.</summary>
     public static SpendBudget Compute(SpendInfo spend, SpendLedger ledger, SpendMonth month, int today)
     {

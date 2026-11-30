@@ -53,7 +53,8 @@ public sealed class WebhookNotifier
         }
         if (budget is not null && LimitDisplay.WeekPercent(budget) is { } week)
         {
-            posts.AddRange(active.Tracker.CrossedWeekly(week, budget.WeekFirstDay).Select(t => (week, t, WebhookWindow.Weekly, (SpendPace?)budget.Week)));
+            var weekDays = new WeekDays(budget.WeekFirstDay, budget.WeekLastDay);
+            posts.AddRange(active.Tracker.CrossedWeekly(week, weekDays).Select(t => (week, t, WebhookWindow.Weekly, (SpendPace?)budget.Week)));
         }
         if (posts.Count == 0) return null;
 

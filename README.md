@@ -332,6 +332,10 @@ The weekly thresholds are fixed and are not part of `webhook.json`. Each fires o
 all re-arm when the next week begins (Monday 00:00 local time). Every other push carries
 `"window": "daily"`.
 
+The state file names the week by its first day. A key from an earlier build that falls inside the
+current week (the calendar Monday, for example) counts as the same week, so an upgrade does not
+resend thresholds already sent.
+
 ## Status CLI
 
 `usage-pill.exe` is a small console program for scripts and agents. It reads the same usage
