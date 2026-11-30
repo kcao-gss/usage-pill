@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <RootNamespace>UsagePill.Cli</RootNamespace>
+    <AssemblyName>usage-pill</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- LimitDisplay, which the status headline comes from, uses WPF colour types. No window is ever created. -->
+    <UseWPF>true</UseWPF>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Product>Usage Pill CLI</Product>
+    <Description>Prints Usage Pill's headline usage and webhook thresholds for scripts and agents.</Description>
+    <Version>0.6.2</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\UsagePill\UsagePill.csproj" />
+  </ItemGroup>
+</Project>

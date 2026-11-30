@@ -49,6 +49,17 @@ public static class LimitDisplay
     public static string NameFor(LimitKind kind, string label, string? scopeLabel) =>
         kind == LimitKind.WeeklyScoped && scopeLabel is { } scope ? $"Weekly, {scope}" : label;
 
+    /// <summary>
+    /// The number the tray icon shows, and the one webhook thresholds and the status CLI use: the
+    /// session ring, or Today's share of the budget for a spend-only account.
+    /// </summary>
+    public static RingReading? Headline(UsageSnapshot? snapshot, SpendBudget? budget) =>
+        Reading(snapshot, budget, snapshot?.IsSpendOnly == true ? RingId.SpendToday : RingId.Session);
+
+    /// <summary>The whole number <see cref="Headline"/> displays, or null when it shows no data.</summary>
+    public static int? HeadlinePercent(UsageSnapshot? snapshot, SpendBudget? budget) =>
+        Headline(snapshot, budget) is { } reading && int.TryParse(reading.Text, out var percent) ? percent : null;
+
     /// <summary>What <paramref name="ring"/> shows, or null when there is no data for it.</summary>
     public static RingReading? Reading(UsageSnapshot? snapshot, SpendBudget? budget, RingId ring)
     {
@@ -58,12 +69,18 @@ public static class LimitDisplay
             RingId.Session => Limit(snapshot, LimitKind.Session),
             RingId.WeeklyAll => Limit(snapshot, LimitKind.WeeklyAll),
             RingId.WeeklyScoped => Limit(snapshot, LimitKind.WeeklyScoped),
-            RingId.SpendToday => budget is { } today ? new RingReading(today.Today.Percent, Severity.Normal, IsPace: true) : null,
-            RingId.SpendWeek => budget is { } week ? new RingReading(week.Week.Percent, Severity.Normal, IsPace: true) : null,
+            RingId.SpendToday => budget is { } today ? PaceReading(today.Today) : null,
+            RingId.SpendWeek => budget is { } week ? PaceReading(week.Week) : null,
             RingId.SpendMonth => snapshot.Spend is { } spend ? new RingReading(spend.Percent, spend.ApiSeverity, IsPace: false) : null,
             _ => throw new ArgumentOutOfRangeException(nameof(ring), ring, null),
         };
     }
+
+    private static RingReading PaceReading(SpendPace pace) => new(pace.Percent, Severity.Normal, IsPace: true);
+
+    /// <summary>The whole number the "This week" ring displays, or null for an account with no spend budget. The webhook's weekly pushes and the status CLI use this exact number.</summary>
+    public static int? WeekPercent(SpendBudget? budget) =>
+        budget is null ? null : int.Parse(PaceReading(budget.Week).Text, System.Globalization.CultureInfo.InvariantCulture);
 
     private static RingReading? Limit(UsageSnapshot snapshot, LimitKind kind) =>
         snapshot.Find(kind) is { } limit ? new RingReading(limit.Percent, limit.ApiSeverity, IsPace: false) : null;

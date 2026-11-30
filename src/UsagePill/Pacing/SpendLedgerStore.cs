@@ -23,10 +23,7 @@ public sealed class SpendLedgerStore
 
     public SpendLedgerStore(string path) => _path = path;
 
-    public static string DefaultPath() => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "usage-pill",
-        "spend-ledger.json");
+    public static string DefaultPath() => DataDir.FilePath("spend-ledger.json");
 
     public SpendLedger Load()
     {

@@ -17,10 +17,7 @@ public sealed class SettingsStore
 
     public SettingsStore(string path) => _path = path;
 
-    public static string DefaultPath() => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "usage-pill",
-        "settings.json");
+    public static string DefaultPath() => DataDir.FilePath("settings.json");
 
     public AppSettings Load()
     {

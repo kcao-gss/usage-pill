@@ -11,6 +11,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{368DC2BF
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UsagePill.Tests", "tests\UsagePill.Tests\UsagePill.Tests.csproj", "{1AFC8272-ABDF-4DD5-B6F6-F60F010FB90E}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UsagePill.Cli", "src\UsagePill.Cli\UsagePill.Cli.csproj", "{B5BF076B-F6BE-4710-96C3-46E74A081B03}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -28,6 +30,10 @@ Global
 		{1AFC8272-ABDF-4DD5-B6F6-F60F010FB90E}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{1AFC8272-ABDF-4DD5-B6F6-F60F010FB90E}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{1AFC8272-ABDF-4DD5-B6F6-F60F010FB90E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B5BF076B-F6BE-4710-96C3-46E74A081B03}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B5BF076B-F6BE-4710-96C3-46E74A081B03}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B5BF076B-F6BE-4710-96C3-46E74A081B03}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B5BF076B-F6BE-4710-96C3-46E74A081B03}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{E1E4E08B-E86E-4E46-848F-1B06E5B5CCF6} = {AAE48A61-EFD6-4238-AB02-8AFC805548C2}

@@ -21,16 +21,24 @@ public sealed record SpendDayBar(DateOnly Date, decimal? Spent, decimal Share, b
 /// <summary>
 /// The month's cap split into roll-forward shares (spec section 4). What was left when a period
 /// began is spread evenly over the days left then, so a quiet day raises every later share.
+/// <see cref="Week"/> is the one definition of the week: the ring, the detail card, the webhook's
+/// weekly pushes and the status CLI all read it, so they can never disagree about how much of the
+/// week is used. <see cref="WeekFirstDay"/> and <see cref="WeekSpan"/> say which days it covers.
 /// </summary>
 public sealed record SpendBudget(
     SpendInfo Spend,
     SpendPace Today,
     SpendPace Week,
+    DateOnly WeekFirstDay,
+    Period WeekSpan,
     string MonthName,
     DateTimeOffset ResetsAt,
     decimal EvenSplit,
     IReadOnlyList<SpendDayBar> Days)
 {
+    /// <summary>The last day of <see cref="Week"/>. <see cref="WeekSpan"/> ends at the next midnight, so a tick before it is still that day.</summary>
+    public DateOnly WeekLastDay => DateOnly.FromDateTime(WeekSpan.End.AddTicks(-1).DateTime);
+
     /// <summary><paramref name="ledger"/> must already hold <paramref name="spend"/>, recorded on day <paramref name="today"/>.</summary>
     public static SpendBudget Compute(SpendInfo spend, SpendLedger ledger, SpendMonth month, int today)
     {
@@ -54,6 +62,8 @@ public sealed record SpendBudget(
             spend,
             Pace(spend, ledger, month, today, 1),
             Pace(spend, ledger, month, weekFirst, weekLast - weekFirst + 1),
+            month.Days[weekFirst].Date,
+            new Period(month.Days[weekFirst].Span.Start, month.Days[weekLast].Span.End),
             month.Name,
             month.Span.End,
             spend.Limit / month.Days.Count,
@@ -70,6 +80,6 @@ public sealed record SpendBudget(
     private static decimal Share(SpendInfo spend, SpendMonth month, int first, decimal opening, int length) =>
         (spend.Limit - opening) / (month.Days.Count - first) * length;
 
-    private static decimal Opening(SpendInfo spend, SpendLedger ledger, SpendMonth month, int day) =>
+    internal static decimal Opening(SpendInfo spend, SpendLedger ledger, SpendMonth month, int day) =>
         ledger.OpeningOf(month.Days[day].Date, startsMonth: day == 0) ?? spend.Used;
 }

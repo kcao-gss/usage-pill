@@ -12,14 +12,17 @@ public sealed class SpendTracker
 {
     private readonly SpendLedgerStore _store;
     private readonly TimeZoneInfo _zone;
+    private readonly bool _persist;
     private SpendLedger _ledger;
     private DateTimeOffset? _recordedAt;
     private SpendBudget? _budget;
 
-    public SpendTracker(SpendLedgerStore store, TimeZoneInfo zone)
+    /// <param name="persist">False for a read-only observer (the status CLI), which must not write the pill's ledger.</param>
+    public SpendTracker(SpendLedgerStore store, TimeZoneInfo zone, bool persist = true)
     {
         _store = store;
         _zone = zone;
+        _persist = persist;
         _ledger = store.Load();
     }
 
@@ -34,6 +37,8 @@ public sealed class SpendTracker
         _ledger = _ledger.Record(spend, month.Span.Start, month.Days[today].Date);
         _recordedAt = snapshot.CapturedAt;
         _budget = SpendBudget.Compute(spend, _ledger, month, today);
+
+        if (!_persist) return _budget;
 
         try
         {

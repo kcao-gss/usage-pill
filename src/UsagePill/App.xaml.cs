@@ -10,6 +10,7 @@ using UsagePill.Pacing;
 using UsagePill.Polling;
 using UsagePill.Settings;
 using UsagePill.Ui;
+using UsagePill.Webhook;
 
 namespace UsagePill;
 
@@ -39,6 +40,10 @@ public partial class App : Application
     private TrayIcon _tray = null!;
     private UsagePoller _poller = null!;
     private HttpClient _http = null!;
+    private HttpClient _webhookHttp = null!;
+    private WebhookNotifier _webhook = null!;
+    private WebhookSettingsService _webhookSettings = null!;
+    private SpendBudget? _budget;
     private IUsageProvider _provider = null!;
     private SpendTracker _spend = null!;
     private DispatcherTimer _intervalDebounceTimer = null!;
@@ -92,6 +97,16 @@ public partial class App : Application
         _theme.Start();
 
         _http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        _webhookHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        var webhookState = new WebhookStateStore(WebhookStateStore.DefaultPath());
+        _webhook = new WebhookNotifier(
+            WebhookConfig.Load(WebhookConfig.DefaultPath(), Environment.GetEnvironmentVariable),
+            webhookState,
+            new WebhookClient(_webhookHttp),
+            TimeProvider.System,
+            TimeZoneInfo.Local);
+        _webhookSettings = new WebhookSettingsService(
+            WebhookConfig.DefaultPath(), webhookState, _webhook, Environment.GetEnvironmentVariable);
         _provider = new ClaudeUsageProvider(ClaudeCredentialResolver.Default(), _http, TimeProvider.System);
 
         _intervalDebounceTimer = new DispatcherTimer { Interval = IntervalDebounce };
@@ -120,6 +135,7 @@ public partial class App : Application
         _tray.TogglePillRequested += (_, _) => TogglePill();
         _tray.SettingsRequested += (_, _) => OpenSettings();
         _tray.StartWithWindowsToggled += (_, _) => ToggleStartWithWindows();
+        _tray.WebhookTestRequested += async (_, _) => await SendWebhookTestAsync();
         _tray.QuitRequested += (_, _) => Shutdown();
 
         _pill.Show();
@@ -133,6 +149,24 @@ public partial class App : Application
         _pill.Apply(state, budget);
         _detail.Apply(state, budget, _provider.DisplayName);
         _tray.Apply(state, budget, _settings);
+
+        // Fire-and-forget: Observe posts on a background task, so a slow or dead endpoint never
+        // holds up the UI.
+        _budget = budget;
+        _ = _webhook.Observe(LimitDisplay.HeadlinePercent(state.Snapshot, budget), budget);
+    }
+
+    private async Task SendWebhookTestAsync()
+    {
+        if (!_webhook.Enabled)
+        {
+            _tray.ShowError("Usage Pill webhook", "Not configured. Set the URL and key in webhook.json or the environment.");
+            return;
+        }
+
+        var result = await _webhook.SendTestAsync(LimitDisplay.HeadlinePercent(_poller.State.Snapshot, _budget));
+        if (result.Ok) _tray.ShowInfo("Usage Pill webhook", "Test sent: HTTP " + result.Status + ".");
+        else _tray.ShowError("Usage Pill webhook", "webhook post failed: " + result.Error);
     }
 
     private void ToggleDetail(DateTime pressedAt)
@@ -165,7 +199,7 @@ public partial class App : Application
             return;
         }
 
-        var window = new SettingsWindow(_settings);
+        var window = new SettingsWindow(_settings, _webhookSettings, () => LimitDisplay.HeadlinePercent(_poller.State.Snapshot, _budget));
         window.SettingsChanged += (_, updated) =>
         {
             var startupChanged = updated.StartWithWindows != _settings.StartWithWindows;
@@ -276,6 +310,7 @@ public partial class App : Application
         SafeDispose(() => _pill?.Close());
         SafeDispose(() => _theme?.Dispose());
         SafeDispose(() => _http?.Dispose());
+        SafeDispose(() => _webhookHttp?.Dispose());
     }
 
     /// <summary>
@@ -313,6 +348,7 @@ public partial class App : Application
         _tray.Dispose();
         _theme.Dispose();
         _http.Dispose();
+        _webhookHttp.Dispose();
         base.OnExit(e);
     }
 }

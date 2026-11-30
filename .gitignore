@@ -3,3 +3,4 @@ obj/
 .lavish/
 .worktrees/
 .superpowers/
+dist/
